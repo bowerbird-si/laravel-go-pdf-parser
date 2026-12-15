@@ -29,6 +29,10 @@ PDF parsing handles untrusted binary documents where default-unlimited decompres
 6. **Filter edge cases vs ISO 32000-1:**
    - **ASCIIHexDecode odd-digit EOD padding:** ISO 32000-1 §7.4.2 specifies that an odd final hex digit before `>` is treated as if a trailing `0` followed it (e.g. `414>` -> `41 40`). Conformance fixtures record PHP's exact output; implementers should decide consistently across Rust and Go (following ISO 32000-1 §7.4.2 and recording the difference in `parity.toml` / "Differences from PHP" if departing from the fixture).
    - **ASCII85Decode `z` shortcut:** ISO 32000-1 §7.4.3 defines a standalone `z` at group position 0 as four zero bytes (`\x00\x00\x00\x00`). Implementers should support `z` per ISO 32000-1 §7.4.3 and record any fixture difference in `parity.toml` / "Differences from PHP".
+7. **Single-pass literal-string backslash unescaping (ISO 32000-1 §7.3.4.2):**
+   - ISO 32000-1 §7.3.4.2 Table 3 defines literal-string unescaping as a single-pass operation: `\\` always produces one literal `\` and never combines with the following character (such as a space, `n`, `r`, `t`, `b`, `f`, `(`, or `)`).
+   - PHP's multi-pass string replacement reduces `\\` to `\` before running subsequent escape replacements, so `\\ ` in `element-string-escapes` and `page-text-escaped-strings` loses its backslash and becomes a space, while `\\` before a non-escape character (or in `decodeOctal` alone) preserves `\`.
+   - Both Rust and Go implementations follow ISO 32000-1 §7.3.4.2 single-pass unescaping (`\\` always yields `\`) and document this difference from PHP's sequential replacement in `parity.toml` and "Differences from PHP".
 
 ## Consequences
 
