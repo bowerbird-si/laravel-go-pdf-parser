@@ -1,0 +1,911 @@
+package pdfparser
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+)
+
+type xrefEntry struct {
+	objNum     int
+	genNum     int
+	offset     int
+	compressed bool
+	stmObjNum  int
+	stmIndex   int
+}
+
+type parsedPDFData struct {
+	trailer    *Header
+	objects    map[string]*Object
+	objectList []string
+	xmpPackets []string
+}
+
+func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
+	if len(raw) == 0 {
+		return nil, ErrEmptyPDF
+	}
+	if cfg.MaxInputBytes > 0 && int64(len(raw)) > cfg.MaxInputBytes {
+		return nil, &LimitError{
+			Kind:   LimitInputBytes,
+			Limit:  cfg.MaxInputBytes,
+			Actual: int64(len(raw)),
+		}
+	}
+
+	hdrIdx := bytes.Index(raw, []byte("%PDF-"))
+	if hdrIdx < 0 {
+		return nil, ErrMissingPDFHeader
+	}
+	data := raw[hdrIdx:]
+
+	startXRefOffset, ok := findLastStartXRef(data, cfg.PDFWhitespaces)
+	if !ok {
+		return nil, fmt.Errorf("%w: unable to find startxref", ErrInvalidXRef)
+	}
+
+	if !isValidXRefTarget(data, startXRefOffset, cfg.PDFWhitespaces) {
+		// Line-ending normalization fallback (SPEC §3.1.3 & xref.line_endings):
+		// check whether CRLF -> LF places xref or XRef stream at startXRefOffset.
+		normalized := bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+		if !bytes.Equal(normalized, data) && isValidXRefTarget(normalized, startXRefOffset, cfg.PDFWhitespaces) {
+			data = normalized
+		} else {
+			return nil, fmt.Errorf("%w: invalid startxref offset %d", ErrInvalidXRef, startXRefOffset)
+		}
+	}
+
+	budget := &byteBudget{limit: cfg.MaxTotalDecodedBytes}
+	entries := make(map[string]xrefEntry)
+	visitedOffsets := make(map[int]struct{})
+	var trailer *Header
+	totalXRefEntries := 0
+	sections := 0
+
+	queue := []int{startXRefOffset}
+	for len(queue) > 0 {
+		off := queue[0]
+		queue = queue[1:]
+
+		if _, seen := visitedOffsets[off]; seen {
+			continue
+		}
+		if cfg.MaxXRefSections > 0 && sections >= cfg.MaxXRefSections {
+			return nil, &LimitError{
+				Kind:   LimitXRefSections,
+				Limit:  int64(cfg.MaxXRefSections),
+				Actual: int64(sections + 1),
+			}
+		}
+		visitedOffsets[off] = struct{}{}
+		sections++
+
+		if off < 0 || off >= len(data) {
+			return nil, fmt.Errorf("%w: xref offset %d out of bounds", ErrInvalidXRef, off)
+		}
+
+		p := skipWSAndComments(data, off, cfg.PDFWhitespaces)
+		if p < len(data) && hasKeywordAt(data, p, "xref", cfg.PDFWhitespaces) {
+			secTrailer, prevOffsets, err := parseClassicXRefSection(data, p, cfg, entries, &totalXRefEntries)
+			if err != nil {
+				return nil, err
+			}
+			if trailer == nil {
+				trailer = extractTrailerFields(secTrailer)
+			}
+			queue = append(queue, prevOffsets...)
+		} else {
+			secTrailer, prevOffsets, err := parseXRefStreamSection(data, p, cfg, budget, entries, &totalXRefEntries)
+			if err != nil {
+				return nil, err
+			}
+			if trailer == nil {
+				trailer = extractTrailerFields(secTrailer)
+			}
+			queue = append(queue, prevOffsets...)
+		}
+	}
+
+	if trailer == nil {
+		trailer = NewHeader(nil)
+	}
+
+	// Encryption gate (SPEC §3.1.4 & xref.encryption_detection).
+	if trailer.Has("Encrypt") && trailer.GetRaw("Encrypt").Kind() != ElementKindNull && !cfg.IgnoreEncryption {
+		return nil, ErrEncryptedPDF
+	}
+
+	// Collect uncompressed entries in deterministic (objNum, genNum) order.
+	uncompressed := make([]xrefEntry, 0, len(entries))
+	compressedByStm := make(map[int]map[int]int) // stmObjNum -> map[objNum]stmIndex
+	for _, e := range entries {
+		if e.compressed {
+			if compressedByStm[e.stmObjNum] == nil {
+				compressedByStm[e.stmObjNum] = make(map[int]int)
+			}
+			compressedByStm[e.stmObjNum][e.objNum] = e.stmIndex
+		} else if e.offset > 0 {
+			uncompressed = append(uncompressed, e)
+		}
+	}
+	sort.Slice(uncompressed, func(i, j int) bool {
+		if uncompressed[i].objNum != uncompressed[j].objNum {
+			return uncompressed[i].objNum < uncompressed[j].objNum
+		}
+		return uncompressed[i].genNum < uncompressed[j].genNum
+	})
+
+	// Build raw offset lookup for indirect /Length and /Filter resolution during object decoding.
+	offsetByID := make(map[string]int, len(uncompressed))
+	for _, e := range uncompressed {
+		offsetByID[fmt.Sprintf("%d_%d", e.objNum, e.genNum)] = e.offset
+	}
+
+	objects := make(map[string]*Object)
+	var xmpPackets []string
+
+	addObject := func(id string, obj *Object) error {
+		if _, exists := objects[id]; !exists {
+			if cfg.MaxObjects > 0 && len(objects) >= cfg.MaxObjects {
+				return &LimitError{
+					Kind:   LimitObjects,
+					Limit:  int64(cfg.MaxObjects),
+					Actual: int64(len(objects) + 1),
+				}
+			}
+		}
+		objects[id] = obj
+		return nil
+	}
+
+	for _, e := range uncompressed {
+		id := fmt.Sprintf("%d_%d", e.objNum, e.genNum)
+		hdr, content, hasContent, err := parseIndirectObjectAt(data, e.offset, cfg, budget, offsetByID, 0)
+		if err != nil {
+			if errors.Is(err, ErrLimitExceeded) || errors.Is(err, ErrFilterDecode) || errors.Is(err, ErrUnsupportedFilter) {
+				return nil, err
+			}
+			// Skip malformed non-fatal object entries cleanly.
+			continue
+		}
+		if hdr == nil {
+			continue
+		}
+
+		objType := hdr.GetRaw("Type").String()
+		if objType == "XRef" {
+			// XRef stream objects are structural and not user content objects,
+			// though keep consistency with object map: skip XRef streams from object list?
+			// Let's check conformance fixtures: xref_stream_plain.pdf / xref_stream_png_up.pdf!
+			// They have objects 1..7 + 8 (XRef), and document.get_text/details don't list object 8.
+			// Skipping XRef stream object matches PDF 1.5 structure cleanly.
+			continue
+		}
+
+		if objType == "ObjStm" {
+			// Expand compressed objects from /ObjStm (SPEC §3.1.5 & xref.object_stream).
+			if err := expandObjectStream(hdr, content, cfg, objects, compressedByStm[e.objNum], &xmpPackets); err != nil {
+				return nil, err
+			}
+			continue
+		}
+
+		if objType == "Metadata" && hasContent {
+			xmpPackets = append(xmpPackets, string(content))
+		}
+
+		obj := newObjectFromHeader(id, hdr, content, hasContent)
+		if err := addObject(id, obj); err != nil {
+			return nil, err
+		}
+	}
+
+	if len(objects) == 0 {
+		return nil, ErrEmptyObjectList
+	}
+
+	ids := make([]string, 0, len(objects))
+	for id := range objects {
+		ids = append(ids, id)
+	}
+	sortObjectIDs(ids)
+
+	return &parsedPDFData{
+		trailer:    trailer,
+		objects:    objects,
+		objectList: ids,
+		xmpPackets: xmpPackets,
+	}, nil
+}
+
+func sortObjectIDs(ids []string) {
+	sort.Slice(ids, func(i, j int) bool {
+		aObj, aGen := splitObjectID(ids[i])
+		bObj, bGen := splitObjectID(ids[j])
+		if aObj != bObj {
+			return aObj < bObj
+		}
+		if aGen != bGen {
+			return aGen < bGen
+		}
+		return ids[i] < ids[j]
+	})
+}
+
+func splitObjectID(id string) (int, int) {
+	for i := range len(id) {
+		if id[i] == '_' {
+			o, _ := strconv.Atoi(id[:i])
+			g, _ := strconv.Atoi(id[i+1:])
+			return o, g
+		}
+	}
+	o, _ := strconv.Atoi(id)
+	return o, 0
+}
+
+func findLastStartXRef(data []byte, ws string) (int, bool) {
+	needle := []byte("startxref")
+	searchEnd := len(data)
+	for searchEnd > 0 {
+		idx := bytes.LastIndex(data[:searchEnd], needle)
+		if idx < 0 {
+			return 0, false
+		}
+		p := skipWSAndComments(data, idx+len(needle), ws)
+		start := p
+		for p < len(data) && data[p] >= '0' && data[p] <= '9' {
+			p++
+		}
+		if p > start {
+			off, err := strconv.Atoi(string(data[start:p]))
+			if err == nil && off >= 0 {
+				return off, true
+			}
+		}
+		searchEnd = idx
+	}
+	return 0, false
+}
+
+func isValidXRefTarget(data []byte, off int, ws string) bool {
+	if off < 0 || off >= len(data) {
+		return false
+	}
+	p := skipWSAndComments(data, off, ws)
+	if p >= len(data) {
+		return false
+	}
+	if hasKeywordAt(data, p, "xref", ws) {
+		return true
+	}
+	// Check for indirect object header "N G obj".
+	_, _, _, ok := parseObjHeader(data, p, ws)
+	return ok
+}
+
+func parseObjHeader(data []byte, pos int, ws string) (objNum, genNum, nextPos int, ok bool) {
+	p := skipWSAndComments(data, pos, ws)
+	s1 := p
+	for p < len(data) && data[p] >= '0' && data[p] <= '9' {
+		p++
+	}
+	if p == s1 || p >= len(data) || !isWSByte(data[p], ws) {
+		return 0, 0, pos, false
+	}
+	on, err := strconv.Atoi(string(data[s1:p]))
+	if err != nil {
+		return 0, 0, pos, false
+	}
+	p = skipWSAndComments(data, p, ws)
+	s2 := p
+	for p < len(data) && data[p] >= '0' && data[p] <= '9' {
+		p++
+	}
+	if p == s2 || p >= len(data) || !isWSByte(data[p], ws) {
+		return 0, 0, pos, false
+	}
+	gn, err := strconv.Atoi(string(data[s2:p]))
+	if err != nil {
+		return 0, 0, pos, false
+	}
+	p = skipWSAndComments(data, p, ws)
+	if !hasKeywordAt(data, p, "obj", ws) {
+		return 0, 0, pos, false
+	}
+	return on, gn, p + 3, true
+}
+
+func readIntToken(data []byte, pos int, ws string) (int, int, bool) {
+	p := skipWSAndComments(data, pos, ws)
+	s := p
+	for p < len(data) && data[p] >= '0' && data[p] <= '9' {
+		p++
+	}
+	if p == s {
+		return 0, pos, false
+	}
+	v, err := strconv.Atoi(string(data[s:p]))
+	if err != nil {
+		return 0, pos, false
+	}
+	return v, p, true
+}
+
+func parseClassicXRefSection(data []byte, pos int, cfg Config, entries map[string]xrefEntry, totalEntries *int) (*Header, []int, error) {
+	ws := cfg.PDFWhitespaces
+	p := pos + len("xref")
+
+	for {
+		p = skipWSAndComments(data, p, ws)
+		if p >= len(data) {
+			return nil, nil, ErrMissingTrailer
+		}
+		if hasKeywordAt(data, p, "trailer", ws) {
+			p += len("trailer")
+			break
+		}
+		firstObj, next, ok := readIntToken(data, p, ws)
+		if !ok {
+			return nil, nil, fmt.Errorf("%w: expected subsection start object number", ErrInvalidXRef)
+		}
+		count, next, ok := readIntToken(data, next, ws)
+		if !ok || count < 0 {
+			return nil, nil, fmt.Errorf("%w: expected subsection count", ErrInvalidXRef)
+		}
+		if cfg.MaxXRefEntries > 0 && (*totalEntries+count > cfg.MaxXRefEntries || count > cfg.MaxXRefEntries) {
+			return nil, nil, &LimitError{
+				Kind:   LimitXRefEntries,
+				Limit:  int64(cfg.MaxXRefEntries),
+				Actual: int64(*totalEntries) + int64(count),
+			}
+		}
+		p = next
+
+		for i := range count {
+			off, next, ok := readIntToken(data, p, ws)
+			if !ok {
+				return nil, nil, fmt.Errorf("%w: malformed xref entry offset", ErrInvalidXRef)
+			}
+			gen, next, ok := readIntToken(data, next, ws)
+			if !ok {
+				return nil, nil, fmt.Errorf("%w: malformed xref entry generation", ErrInvalidXRef)
+			}
+			next = skipWSAndComments(data, next, ws)
+			if next >= len(data) || (data[next] != 'n' && data[next] != 'f') {
+				return nil, nil, fmt.Errorf("%w: malformed xref entry flag", ErrInvalidXRef)
+			}
+			flag := data[next]
+			p = next + 1
+			*totalEntries++
+
+			if flag == 'n' && off > 0 {
+				objNum := firstObj + i
+				id := fmt.Sprintf("%d_%d", objNum, gen)
+				if _, exists := entries[id]; !exists {
+					entries[id] = xrefEntry{
+						objNum: objNum,
+						genNum: gen,
+						offset: off,
+					}
+				}
+			}
+		}
+	}
+
+	trailerHdr, _, err := parseHeaderBytes(data, p, nil, ws, cfg.MaxNestingDepth)
+	if err != nil {
+		return nil, nil, ErrMissingTrailer
+	}
+
+	var prevOffsets []int
+	if prev, ok := trailerHdr.GetRaw("Prev").Int(); ok && prev >= 0 {
+		prevOffsets = append(prevOffsets, prev)
+	}
+	if xstm, ok := trailerHdr.GetRaw("XRefStm").Int(); ok && xstm >= 0 {
+		prevOffsets = append(prevOffsets, xstm)
+	}
+	return trailerHdr, prevOffsets, nil
+}
+
+func parseXRefStreamSection(data []byte, pos int, cfg Config, budget *byteBudget, entries map[string]xrefEntry, totalEntries *int) (*Header, []int, error) {
+	hdr, decoded, _, err := parseIndirectObjectAt(data, pos, cfg, budget, nil, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	if hdr == nil || hdr.GetRaw("Type").String() != "XRef" {
+		return nil, nil, fmt.Errorf("%w: object at startxref is not /Type /XRef", ErrInvalidXRef)
+	}
+
+	wArr := hdr.GetRaw("W").Array()
+	if len(wArr) != 3 {
+		return nil, nil, fmt.Errorf("%w: XRef stream missing valid /W array", ErrInvalidXRef)
+	}
+	var w [3]int
+	for i := range 3 {
+		v, ok := wArr[i].Int()
+		if !ok || v < 0 || v > 8 {
+			return nil, nil, fmt.Errorf("%w: invalid /W width %d", ErrInvalidXRef, v)
+		}
+		w[i] = v
+	}
+	rowWidth := w[0] + w[1] + w[2]
+	if rowWidth <= 0 {
+		return nil, nil, fmt.Errorf("%w: zero XRef stream row width", ErrInvalidXRef)
+	}
+
+	size, _ := hdr.GetRaw("Size").Int()
+	var indexPairs [][2]int
+	if idxArr := hdr.GetRaw("Index").Array(); len(idxArr) >= 2 {
+		for i := 0; i+1 < len(idxArr); i += 2 {
+			first, ok1 := idxArr[i].Int()
+			cnt, ok2 := idxArr[i+1].Int()
+			if ok1 && ok2 && first >= 0 && cnt >= 0 {
+				indexPairs = append(indexPairs, [2]int{first, cnt})
+			}
+		}
+	} else if size > 0 {
+		indexPairs = append(indexPairs, [2]int{0, size})
+	}
+
+	streamPos := 0
+	for _, pair := range indexPairs {
+		firstObj, count := pair[0], pair[1]
+		if cfg.MaxXRefEntries > 0 && (*totalEntries+count > cfg.MaxXRefEntries || count > cfg.MaxXRefEntries) {
+			return nil, nil, &LimitError{
+				Kind:   LimitXRefEntries,
+				Limit:  int64(cfg.MaxXRefEntries),
+				Actual: int64(*totalEntries) + int64(count),
+			}
+		}
+		for i := range count {
+			if streamPos+rowWidth > len(decoded) {
+				break
+			}
+			var f0 uint64 = 1
+			if w[0] > 0 {
+				f0 = readBigEndianUint(decoded[streamPos : streamPos+w[0]])
+			}
+			f1 := readBigEndianUint(decoded[streamPos+w[0] : streamPos+w[0]+w[1]])
+			f2 := readBigEndianUint(decoded[streamPos+w[0]+w[1] : streamPos+rowWidth])
+			streamPos += rowWidth
+			*totalEntries++
+
+			objNum := firstObj + i
+			switch f0 {
+			case 0:
+				// Free object.
+			case 1:
+				gen := int(f2)
+				id := fmt.Sprintf("%d_%d", objNum, gen)
+				if _, exists := entries[id]; !exists && f1 > 0 && f1 < uint64(len(data)) {
+					entries[id] = xrefEntry{
+						objNum: objNum,
+						genNum: gen,
+						offset: int(f1),
+					}
+				}
+			case 2:
+				id := fmt.Sprintf("%d_0", objNum)
+				if _, exists := entries[id]; !exists {
+					entries[id] = xrefEntry{
+						objNum:     objNum,
+						genNum:     0,
+						compressed: true,
+						stmObjNum:  int(f1),
+						stmIndex:   int(f2),
+					}
+				}
+			}
+		}
+	}
+
+	var prevOffsets []int
+	if prev, ok := hdr.GetRaw("Prev").Int(); ok && prev >= 0 {
+		prevOffsets = append(prevOffsets, prev)
+	}
+	return hdr, prevOffsets, nil
+}
+
+func readBigEndianUint(b []byte) uint64 {
+	var v uint64
+	for _, x := range b {
+		v = (v << 8) | uint64(x)
+	}
+	return v
+}
+
+func extractTrailerFields(src *Header) *Header {
+	dst := NewHeader(nil)
+	if src == nil {
+		return dst
+	}
+	for _, key := range []string{"Size", "Root", "Encrypt", "Info", "ID"} {
+		if src.Has(key) {
+			dst.Set(key, src.GetRaw(key))
+		}
+	}
+	return dst
+}
+
+func parseIndirectObjectAt(data []byte, offset int, cfg Config, budget *byteBudget, offsetByID map[string]int, depth int) (*Header, []byte, bool, error) {
+	ws := cfg.PDFWhitespaces
+	_, _, afterObj, ok := parseObjHeader(data, offset, ws)
+	if !ok {
+		return nil, nil, false, fmt.Errorf("%w: invalid object header at %d", ErrInvalidXRef, offset)
+	}
+
+	p := skipWSAndComments(data, afterObj, ws)
+	if p >= len(data) {
+		return nil, nil, false, nil
+	}
+
+	var hdr *Header
+	if (p+1 < len(data) && data[p] == '<' && data[p+1] == '<') || data[p] == '[' {
+		var err error
+		hdr, p, err = parseHeaderBytes(data, p, nil, ws, cfg.MaxNestingDepth)
+		if err != nil {
+			return nil, nil, false, err
+		}
+	} else {
+		// Scalar indirect object (e.g., an integer /Length or name /Filter).
+		el, next, ok := parseValueIterative(data, p, nil, ws, cfg.MaxNestingDepth, true)
+		if !ok {
+			return nil, nil, false, nil
+		}
+		hdr = NewHeader(nil)
+		hdr.Set("0", el)
+		p = next
+	}
+
+	p = skipWSAndComments(data, p, ws)
+	if !hasKeywordAt(data, p, "stream", ws) {
+		return hdr, nil, false, nil
+	}
+
+	// Skip "stream" and mandatory EOL (CRLF or LF, or CR).
+	p += len("stream")
+	if p < len(data) && data[p] == '\r' {
+		p++
+		if p < len(data) && data[p] == '\n' {
+			p++
+		}
+	} else if p < len(data) && data[p] == '\n' {
+		p++
+	}
+
+	// If RetainImageContent is false and this is an Image XObject, discard stream completely.
+	if !cfg.RetainImageContent && hdr.GetRaw("Type").String() == "XObject" && hdr.GetRaw("Subtype").String() == "Image" {
+		return hdr, nil, false, nil
+	}
+
+	// Resolve /Length (direct or indirect with cycle guard).
+	streamLen := resolveIndirectInt(data, hdr.GetRaw("Length"), cfg, offsetByID, map[string]struct{}{}, depth)
+
+	var rawStream []byte
+	if streamLen >= 0 && p+streamLen <= len(data) {
+		// Verify endstream follows (allowing optional EOL whitespace).
+		after := p + streamLen
+		check := after
+		if check < len(data) && data[check] == '\r' {
+			check++
+		}
+		if check < len(data) && data[check] == '\n' {
+			check++
+		}
+		check = skipWSAndComments(data, check, ws)
+		if hasKeywordAt(data, check, "endstream", ws) {
+			rawStream = data[p : p+streamLen]
+		}
+	}
+	if rawStream == nil {
+		endIdx := bytes.Index(data[p:], []byte("endstream"))
+		if endIdx < 0 {
+			rawStream = data[p:]
+		} else {
+			slice := data[p : p+endIdx]
+			if streamLen >= 0 && streamLen <= len(slice) {
+				slice = slice[:streamLen]
+			} else {
+				// Strip single trailing EOL before endstream.
+				if bytes.HasSuffix(slice, []byte("\r\n")) {
+					slice = slice[:len(slice)-2]
+				} else if bytes.HasSuffix(slice, []byte("\n")) || bytes.HasSuffix(slice, []byte("\r")) {
+					slice = slice[:len(slice)-1]
+				}
+			}
+			rawStream = slice
+		}
+	}
+
+	decoded, err := decodeStreamFilters(data, hdr, rawStream, cfg, budget, offsetByID, depth)
+	if err != nil {
+		return hdr, nil, false, err
+	}
+	return hdr, decoded, true, nil
+}
+
+func resolveIndirectInt(data []byte, el *Element, cfg Config, offsetByID map[string]int, visited map[string]struct{}, depth int) int {
+	if el == nil || el.IsMissing() {
+		return -1
+	}
+	if v, ok := el.Int(); ok {
+		return v
+	}
+	if id, ok := el.RefID(); ok && offsetByID != nil {
+		maxDepth := cfg.MaxIndirectionDepth
+		if maxDepth <= 0 {
+			maxDepth = DefaultMaxIndirectionDepth
+		}
+		if depth >= maxDepth {
+			return -1
+		}
+		if _, seen := visited[id]; seen {
+			return -1
+		}
+		off, exists := offsetByID[id]
+		if !exists {
+			return -1
+		}
+		visited[id] = struct{}{}
+		defer delete(visited, id)
+
+		_, _, afterObj, ok := parseObjHeader(data, off, cfg.PDFWhitespaces)
+		if !ok {
+			return -1
+		}
+		if ref, _, ok := parseXRefRef(data, afterObj, nil, cfg.PDFWhitespaces); ok {
+			return resolveIndirectInt(data, ref, cfg, offsetByID, visited, depth+1)
+		}
+		val, _, ok := parseNumeric(data, afterObj, nil, cfg.PDFWhitespaces)
+		if !ok {
+			return -1
+		}
+		if v, ok := val.Int(); ok {
+			return v
+		}
+	}
+	return -1
+}
+
+func resolveIndirectElement(data []byte, el *Element, cfg Config, offsetByID map[string]int, visited map[string]struct{}, depth int) *Element {
+	if el == nil || el.IsMissing() {
+		return missingElement
+	}
+	id, ok := el.RefID()
+	if !ok || offsetByID == nil {
+		return el
+	}
+	maxDepth := cfg.MaxIndirectionDepth
+	if maxDepth <= 0 {
+		maxDepth = DefaultMaxIndirectionDepth
+	}
+	if depth >= maxDepth {
+		return missingElement
+	}
+	if _, seen := visited[id]; seen {
+		return missingElement
+	}
+	off, exists := offsetByID[id]
+	if !exists {
+		return missingElement
+	}
+	visited[id] = struct{}{}
+	defer delete(visited, id)
+
+	_, _, afterObj, ok := parseObjHeader(data, off, cfg.PDFWhitespaces)
+	if !ok {
+		return missingElement
+	}
+	resolved, _, ok := parseValueIterative(data, afterObj, nil, cfg.PDFWhitespaces, cfg.MaxNestingDepth, false)
+	if !ok {
+		return missingElement
+	}
+	if resolved.Kind() == ElementKindXRef {
+		return resolveIndirectElement(data, resolved, cfg, offsetByID, visited, depth+1)
+	}
+	return resolved
+}
+
+func decodeStreamFilters(data []byte, hdr *Header, raw []byte, cfg Config, budget *byteBudget, offsetByID map[string]int, depth int) ([]byte, error) {
+	if !hdr.Has("Filter") {
+		out := make([]byte, len(raw))
+		copy(out, raw)
+		return out, nil
+	}
+
+	visited := map[string]struct{}{}
+	filterEl := resolveIndirectElement(data, hdr.GetRaw("Filter"), cfg, offsetByID, visited, depth)
+
+	var filters []string
+	switch filterEl.Kind() {
+	case ElementKindName:
+		filters = []string{filterEl.String()}
+	case ElementKindArray:
+		for _, item := range filterEl.Array() {
+			r := resolveIndirectElement(data, item, cfg, offsetByID, visited, depth+1)
+			if r.Kind() == ElementKindName {
+				filters = append(filters, r.String())
+			}
+		}
+	}
+
+	// Resolve optional /DecodeParms (single dictionary or parallel array of dictionaries/nulls).
+	var parms []*Header
+	if hdr.Has("DecodeParms") {
+		dpEl := resolveIndirectElement(data, hdr.GetRaw("DecodeParms"), cfg, offsetByID, visited, depth)
+		switch dpEl.Kind() {
+		case ElementKindStruct:
+			parms = []*Header{dpEl.Header()}
+		case ElementKindArray:
+			for _, item := range dpEl.Array() {
+				r := resolveIndirectElement(data, item, cfg, offsetByID, visited, depth+1)
+				if r.Kind() == ElementKindStruct {
+					parms = append(parms, r.Header())
+				} else {
+					parms = append(parms, nil)
+				}
+			}
+		}
+	}
+
+	cur := raw
+	for idx, f := range filters {
+		var dp *Header
+		if idx < len(parms) {
+			dp = parms[idx]
+		}
+		earlyChange := 1
+		if dp != nil {
+			if ec, ok := dp.GetRaw("EarlyChange").Int(); ok {
+				earlyChange = ec
+			}
+		}
+
+		next, err := decodeFilterInternal(f, cur, cfg.DecodeMemoryLimit, budget, earlyChange)
+		if err != nil {
+			if errors.Is(err, ErrUnsupportedFilter) {
+				if cfg.IgnoreMissingFilterDecoders {
+					// Leave stream at prior stage.
+					out := make([]byte, len(cur))
+					copy(out, cur)
+					return out, nil
+				}
+				return nil, err
+			}
+			if errors.Is(err, ErrLimitExceeded) {
+				// Per SPEC §3.1.8 & §4.1: always abort on cumulative doc budget,
+				// and respect IgnoreFilterDecodingErrors only by discarding/stopping without exceeding budget.
+				var le *LimitError
+				if errors.As(err, &le) && le.Kind == LimitTotalDecodedBytes {
+					return nil, err
+				}
+				if cfg.IgnoreFilterDecodingErrors {
+					out := make([]byte, len(cur))
+					copy(out, cur)
+					return out, nil
+				}
+				return nil, err
+			}
+			if cfg.IgnoreFilterDecodingErrors {
+				out := make([]byte, len(cur))
+				copy(out, cur)
+				return out, nil
+			}
+			return nil, err
+		}
+
+		if dp != nil {
+			if pred, ok := dp.GetRaw("Predictor").Int(); ok && pred > 1 {
+				cols, _ := dp.GetRaw("Columns").Int()
+				colors, _ := dp.GetRaw("Colors").Int()
+				bpc, _ := dp.GetRaw("BitsPerComponent").Int()
+				unpred, perr := decodePredictor(next, pred, cols, colors, bpc, cfg.DecodeMemoryLimit, budget)
+				if perr != nil {
+					// Unknown PNG predictor in XRef streams must propagate.
+					if hdr.GetRaw("Type").String() == "XRef" || !cfg.IgnoreFilterDecodingErrors || errors.Is(perr, ErrLimitExceeded) {
+						return nil, perr
+					}
+					out := make([]byte, len(cur))
+					copy(out, cur)
+					return out, nil
+				}
+				next = unpred
+			}
+		}
+		cur = next
+	}
+
+	return cur, nil
+}
+
+func expandObjectStream(hdr *Header, stream []byte, cfg Config, objects map[string]*Object, _ map[int]int, xmpPackets *[]string) error {
+	nVal, okN := hdr.GetRaw("N").Int()
+	first, okF := hdr.GetRaw("First").Int()
+	if !okN || !okF || nVal <= 0 || first < 0 || first > len(stream) {
+		return nil
+	}
+	if cfg.MaxObjects > 0 && nVal > cfg.MaxObjects {
+		return &LimitError{
+			Kind:   LimitObjects,
+			Limit:  int64(cfg.MaxObjects),
+			Actual: int64(nVal),
+		}
+	}
+
+	type pair struct {
+		objNum int
+		relOff int
+		order  int
+	}
+	pairs := make([]pair, 0, nVal)
+	p := 0
+	prefix := stream[:first]
+	for i := range nVal {
+		objNum, next, ok := readIntToken(prefix, p, cfg.PDFWhitespaces)
+		if !ok {
+			break
+		}
+		relOff, next, ok := readIntToken(prefix, next, cfg.PDFWhitespaces)
+		if !ok || relOff < 0 {
+			break
+		}
+		p = next
+		pairs = append(pairs, pair{objNum: objNum, relOff: relOff, order: i})
+	}
+	if len(pairs) == 0 {
+		return nil
+	}
+
+	sort.Slice(pairs, func(i, j int) bool {
+		if pairs[i].relOff != pairs[j].relOff {
+			return pairs[i].relOff < pairs[j].relOff
+		}
+		return pairs[i].order < pairs[j].order
+	})
+
+	body := stream[first:]
+	for i, pr := range pairs {
+		start := pr.relOff
+		if start < 0 || start >= len(body) {
+			continue
+		}
+		end := len(body)
+		for j := i + 1; j < len(pairs); j++ {
+			if pairs[j].relOff > start && pairs[j].relOff <= len(body) {
+				end = pairs[j].relOff
+				break
+			}
+		}
+		slice := body[start:end]
+		objHdr, _, err := parseHeaderBytes(slice, 0, nil, cfg.PDFWhitespaces, cfg.MaxNestingDepth)
+		if err != nil {
+			el, _, ok := parseValueIterative(slice, 0, nil, cfg.PDFWhitespaces, cfg.MaxNestingDepth, true)
+			if !ok {
+				continue
+			}
+			objHdr = NewHeader(nil)
+			objHdr.Set("0", el)
+		}
+
+		id := fmt.Sprintf("%d_0", pr.objNum)
+		if _, exists := objects[id]; exists {
+			continue
+		}
+		if cfg.MaxObjects > 0 && len(objects) >= cfg.MaxObjects {
+			return &LimitError{
+				Kind:   LimitObjects,
+				Limit:  int64(cfg.MaxObjects),
+				Actual: int64(len(objects) + 1),
+			}
+		}
+		if objHdr.GetRaw("Type").String() == "Metadata" {
+			*xmpPackets = append(*xmpPackets, "")
+		}
+		objects[id] = newObjectFromHeader(id, objHdr, nil, false)
+	}
+	return nil
+}

@@ -1,0 +1,933 @@
+package pdfparser
+
+import (
+	"bytes"
+	"math"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// Command represents a parsed PDF content stream command.
+// PHP equivalent: structured entries returned by Page::extractRawData(),
+// Page::extractDecodedRawData(), and Page::getDataCommands().
+type Command struct {
+	// Type is the primary operand prefix ("(", "<", "[", "/", or "").
+	Type string `json:"t"`
+	// Operator is the PDF operator token (e.g., "Tj", "TJ", "Tm", "Td", "Tf", "Do", "BT", "ET").
+	Operator string `json:"o"`
+	// Content is the string representation of the command's operands.
+	Content string `json:"c"`
+
+	// Structured operand list used internally for TJ arrays and text operators.
+	operands []TextCommand
+	// Optional /ActualText payload extracted from a BDC property dictionary.
+	actualText     []byte
+	actualTextKind string
+	hasActualText  bool
+}
+
+// TextMatrix represents a positioned text fragment extracted by [Page.DataTm] or [Page.TextXY].
+// PHP equivalent: entry [Tm_6, text] or [Tm_6, text, fontId, fontSize] from Page::getDataTm().
+type TextMatrix struct {
+	// Matrix is the 6-element PDF affine transformation matrix [a, b, c, d, x, y].
+	Matrix [6]float64
+	// Text is the decoded UTF-8 text string emitted at this matrix position.
+	Text string
+	// FontID is the active font resource identifier (populated when Config.DataTmFontInfo is true).
+	FontID string
+	// FontSize is the active font size string (populated when Config.DataTmFontInfo is true).
+	FontSize string
+	// HasFontInfo reports whether FontID and FontSize were included on this entry.
+	HasFontInfo bool
+}
+
+// isBinaryContentStream applies the SPEC §3.6.1 binary stream prefix guard.
+func isBinaryContentStream(stream []byte) bool {
+	// Inspect bytes before the first '(' or inline image marker "ID ".
+	end := len(stream)
+	if idx := bytes.IndexByte(stream, '('); idx >= 0 && idx < end {
+		end = idx
+	}
+	if idx := bytes.Index(stream, []byte("ID ")); idx >= 0 && idx < end {
+		end = idx
+	}
+	prefix := stream[:end]
+	if !utf8.Valid(prefix) {
+		return true
+	}
+	for _, b := range prefix {
+		if b < 0x20 && b != '\t' && b != '\n' && b != '\r' && b != '\f' {
+			return true
+		}
+		if b == 0x7F {
+			return true
+		}
+	}
+	return false
+}
+
+type csTokenKind int
+
+const (
+	csTokWord csTokenKind = iota
+	csTokName
+	csTokString
+	csTokHex
+	csTokArray
+	csTokDict
+	csTokNumber
+)
+
+type csToken struct {
+	kind     csTokenKind
+	text     string
+	arrItems []TextCommand
+	dictHdr  *Header
+}
+
+// parseContentStreamCommands tokenizes a PDF content stream in a single linear pass,
+// handling inline images (BI ... ID ... EI), balanced literal strings, hex strings,
+// arrays, dictionaries, and text/graphics operators.
+func parseContentStreamCommands(stream []byte, keepAll bool) []Command {
+	if len(stream) == 0 || isBinaryContentStream(stream) {
+		return nil
+	}
+
+	var (
+		commands []Command
+		operands []csToken
+		inText   bool
+	)
+
+	n := len(stream)
+	pos := 0
+	ws := DefaultPDFWhitespaces
+
+	for pos < n {
+		pos = skipWSAndComments(stream, pos, ws)
+		if pos >= n {
+			break
+		}
+
+		b := stream[pos]
+		switch {
+		case b == '(':
+			rawBody, next, ok := scanLiteralStringBounds(stream, pos)
+			if !ok {
+				pos++
+				continue
+			}
+			operands = append(operands, csToken{kind: csTokString, text: string(rawBody)})
+			pos = next
+
+		case b == '<' && pos+1 < n && stream[pos+1] == '<':
+			hdr, next, err := parseHeaderBytes(stream, pos, nil, ws, DefaultMaxNestingDepth)
+			if err != nil {
+				pos += 2
+				continue
+			}
+			operands = append(operands, csToken{kind: csTokDict, text: string(stream[pos:next]), dictHdr: hdr})
+			pos = next
+
+		case b == '<':
+			end := bytes.IndexByte(stream[pos+1:], '>')
+			if end < 0 {
+				pos++
+				continue
+			}
+			operands = append(operands, csToken{kind: csTokHex, text: string(stream[pos+1 : pos+1+end])})
+			pos = pos + 1 + end + 1
+
+		case b == '[':
+			arrTok, next := scanContentArray(stream, pos, ws)
+			operands = append(operands, arrTok)
+			pos = next
+
+		case b == '/':
+			pos++
+			start := pos
+			for pos < n && !isWSByte(stream[pos], ws) && !isPDFDelimiter(stream[pos]) {
+				pos++
+			}
+			operands = append(operands, csToken{kind: csTokName, text: DecodeEntities(string(stream[start:pos]))})
+
+		case isPDFDelimiter(b):
+			// Stray closing delimiter: skip safely.
+			pos++
+
+		default:
+			start := pos
+			for pos < n && !isWSByte(stream[pos], ws) && !isPDFDelimiter(stream[pos]) {
+				pos++
+			}
+			word := string(stream[start:pos])
+
+			// Check for inline image operator BI (SPEC §3.6 page.inline_images).
+			if word == "BI" {
+				if afterEI, ok := skipInlineImage(stream, pos, ws); ok {
+					operands = operands[:0]
+					pos = afterEI
+					continue
+				}
+			}
+
+			if isNumericWord(word) {
+				operands = append(operands, csToken{kind: csTokNumber, text: word})
+				continue
+			}
+
+			// Otherwise word is a PDF operator!
+			op := word
+			if op == "BT" {
+				inText = true
+			}
+
+			shouldKeep := keepAll || inText || isOutsideBTOperator(op)
+			if shouldKeep {
+				cmd := buildCommand(op, operands)
+				commands = append(commands, cmd)
+			}
+
+			if op == "ET" {
+				inText = false
+			}
+			operands = operands[:0]
+		}
+	}
+
+	return commands
+}
+
+func isOutsideBTOperator(op string) bool {
+	switch op {
+	case "BT", "ET", "q", "Q", "cm", "Tf", "Do", "BMC", "BDC", "EMC", "MP", "DP":
+		return true
+	default:
+		return false
+	}
+}
+
+func isNumericWord(s string) bool {
+	if s == "" {
+		return false
+	}
+	i := 0
+	if s[0] == '+' || s[0] == '-' {
+		i++
+	}
+	hasDigit := false
+	hasDot := false
+	for ; i < len(s); i++ {
+		c := s[i]
+		if c >= '0' && c <= '9' {
+			hasDigit = true
+		} else if c == '.' && !hasDot {
+			hasDot = true
+		} else {
+			return false
+		}
+	}
+	return hasDigit
+}
+
+func scanContentArray(stream []byte, pos int, ws string) (csToken, int) {
+	start := pos
+	pos++ // skip '['
+	n := len(stream)
+	var items []TextCommand
+	depth := 1
+
+	for pos < n && depth > 0 {
+		pos = skipWSAndComments(stream, pos, ws)
+		if pos >= n {
+			break
+		}
+		b := stream[pos]
+		switch b {
+		case '[':
+			depth++
+			pos++
+		case ']':
+			depth--
+			pos++
+		case '(':
+			rawBody, next, ok := scanLiteralStringBounds(stream, pos)
+			if !ok {
+				pos++
+				continue
+			}
+			items = append(items, TextCommand{Type: "(", Content: string(rawBody)})
+			pos = next
+		case '<':
+			if pos+1 < n && stream[pos+1] == '<' {
+				pos = skipBalancedContainer(stream, pos, ws)
+				continue
+			}
+			end := bytes.IndexByte(stream[pos+1:], '>')
+			if end < 0 {
+				pos++
+				continue
+			}
+			items = append(items, TextCommand{Type: "<", Content: string(stream[pos+1 : pos+1+end])})
+			pos = pos + 1 + end + 1
+		case '/':
+			pos++
+			s := pos
+			for pos < n && !isWSByte(stream[pos], ws) && !isPDFDelimiter(stream[pos]) {
+				pos++
+			}
+			items = append(items, TextCommand{Type: "/", Content: string(stream[s:pos])})
+		default:
+			if isPDFDelimiter(b) {
+				pos++
+				continue
+			}
+			s := pos
+			for pos < n && !isWSByte(stream[pos], ws) && !isPDFDelimiter(stream[pos]) {
+				pos++
+			}
+			w := string(stream[s:pos])
+			if isNumericWord(w) {
+				items = append(items, TextCommand{Type: "n", Content: w})
+			} else {
+				items = append(items, TextCommand{Type: "", Content: w})
+			}
+		}
+	}
+
+	return csToken{
+		kind:     csTokArray,
+		text:     string(stream[start:pos]),
+		arrItems: items,
+	}, pos
+}
+
+// skipInlineImage checks if pos (right after "BI") begins a valid inline image
+// containing width (/W or /Width), height (/H or /Height), ID, image data, and EI.
+func skipInlineImage(stream []byte, pos int, ws string) (int, bool) {
+	n := len(stream)
+	p := pos
+	maxDictEnd := min(n, pos+4096)
+	hasW := false
+	hasH := false
+	foundID := false
+
+	for p < maxDictEnd {
+		p = skipWSAndComments(stream, p, ws)
+		if p >= maxDictEnd {
+			return pos, false
+		}
+		b := stream[p]
+		if b == '/' {
+			p++
+			s := p
+			for p < n && !isWSByte(stream[p], ws) && !isPDFDelimiter(stream[p]) {
+				p++
+			}
+			name := string(stream[s:p])
+			if name == "W" || name == "Width" {
+				hasW = true
+			} else if name == "H" || name == "Height" {
+				hasH = true
+			}
+			continue
+		}
+		if b == '(' {
+			if _, next, ok := scanLiteralStringBounds(stream, p); ok {
+				p = next
+				continue
+			}
+			return pos, false
+		}
+		if b == '[' {
+			p = skipBalancedContainer(stream, p, ws)
+			continue
+		}
+		if b == '<' && p+1 < n && stream[p+1] == '<' {
+			p = skipBalancedContainer(stream, p, ws)
+			continue
+		}
+		if b == '<' {
+			end := bytes.IndexByte(stream[p+1:], '>')
+			if end < 0 {
+				return pos, false
+			}
+			p = p + 1 + end + 1
+			continue
+		}
+		if isPDFDelimiter(b) {
+			p++
+			continue
+		}
+		s := p
+		for p < n && !isWSByte(stream[p], ws) && !isPDFDelimiter(stream[p]) {
+			p++
+		}
+		w := string(stream[s:p])
+		if w == "ID" {
+			foundID = true
+			break
+		}
+		if w == "BT" || w == "ET" || w == "EI" {
+			return pos, false
+		}
+	}
+
+	if !foundID || !hasW || !hasH {
+		return pos, false
+	}
+
+	// Skip single whitespace byte following ID (ISO 32000-1 §8.9.7).
+	if p < n && (stream[p] == ' ' || stream[p] == '\n' || stream[p] == '\r' || stream[p] == '\t') {
+		if stream[p] == '\r' && p+1 < n && stream[p+1] == '\n' {
+			p += 2
+		} else {
+			p++
+		}
+	}
+
+	// Scan for standalone EI token preceded by whitespace and followed by whitespace/delimiter/EOF.
+	for p+2 <= n {
+		idx := bytes.Index(stream[p:], []byte("EI"))
+		if idx < 0 {
+			return n, true
+		}
+		abs := p + idx
+		beforeOK := abs == 0 || isWSByte(stream[abs-1], ws)
+		after := abs + 2
+		afterOK := after >= n || isWSByte(stream[after], ws) || isPDFDelimiter(stream[after])
+		if beforeOK && afterOK {
+			return after, true
+		}
+		p = abs + 2
+	}
+	return n, true
+}
+
+func buildCommand(op string, ops []csToken) Command {
+	cmd := Command{Operator: op}
+	if len(ops) == 0 {
+		return cmd
+	}
+
+	first := ops[0]
+	switch first.kind {
+	case csTokName:
+		cmd.Type = "/"
+	case csTokString:
+		cmd.Type = "("
+	case csTokHex:
+		cmd.Type = "<"
+	case csTokArray:
+		cmd.Type = "["
+	default:
+		cmd.Type = ""
+	}
+
+	// For `"` (aw ac string "), the text operand is the last token!
+	if op == `"` && len(ops) >= 3 {
+		last := ops[len(ops)-1]
+		switch last.kind {
+		case csTokString:
+			cmd.Type = "("
+			cmd.Content = last.text
+			cmd.operands = []TextCommand{{Type: "(", Content: last.text}}
+		case csTokHex:
+			cmd.Type = "<"
+			cmd.Content = last.text
+			cmd.operands = []TextCommand{{Type: "<", Content: last.text}}
+		}
+		return cmd
+	}
+
+	if op == "TJ" && first.kind == csTokArray {
+		cmd.Type = "["
+		cmd.Content = first.text
+		cmd.operands = first.arrItems
+		return cmd
+	}
+
+	if (op == "Tj" || op == "'") && (first.kind == csTokString || first.kind == csTokHex) {
+		cmd.Content = first.text
+		cmd.operands = []TextCommand{{Type: cmd.Type, Content: first.text}}
+		return cmd
+	}
+
+	if op == "BDC" {
+		for _, tok := range ops {
+			if tok.kind == csTokDict && tok.dictHdr != nil && tok.dictHdr.Has("ActualText") {
+				at := tok.dictHdr.GetRaw("ActualText")
+				switch at.Kind() {
+				case ElementKindString, ElementKindHexa:
+					if len(at.raw) > 0 {
+						cmd.actualText = at.RawBytes()
+						cmd.actualTextKind = "("
+						cmd.hasActualText = true
+					}
+				case ElementKindArray:
+					var combined []byte
+					for _, el := range at.Array() {
+						combined = append(combined, el.RawBytes()...)
+					}
+					if len(combined) > 0 {
+						cmd.actualText = combined
+						cmd.actualTextKind = "("
+						cmd.hasActualText = true
+					}
+				}
+			}
+		}
+	}
+
+	parts := make([]string, 0, len(ops))
+	for _, tok := range ops {
+		parts = append(parts, tok.text)
+	}
+	cmd.Content = strings.Join(parts, " ")
+	return cmd
+}
+
+// --- Text Extraction Engine (SPEC §3.6) ---
+
+type matrix6 [6]float64
+
+func identityMatrix() matrix6 {
+	return matrix6{1, 0, 0, 1, 0, 0}
+}
+
+func mulMatrix(m1, m2 matrix6) matrix6 {
+	return matrix6{
+		m1[0]*m2[0] + m1[1]*m2[2],
+		m1[0]*m2[1] + m1[1]*m2[3],
+		m1[2]*m2[0] + m1[3]*m2[2],
+		m1[2]*m2[1] + m1[3]*m2[3],
+		m1[4]*m2[0] + m1[5]*m2[2] + m2[4],
+		m1[4]*m2[1] + m1[5]*m2[3] + m2[5],
+	}
+}
+
+func parseFloatOperands(s string, count int) ([]float64, bool) {
+	fields := strings.Fields(s)
+	if len(fields) < count {
+		return nil, false
+	}
+	out := make([]float64, count)
+	for i := range count {
+		v, err := strconv.ParseFloat(fields[i], 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil, false
+		}
+		out[i] = v
+	}
+	return out, true
+}
+
+type mcKind int
+
+const (
+	mcOther mcKind = iota
+	mcActualText
+	mcReversedChars
+)
+
+type mcEntry struct {
+	kind       mcKind
+	actualText []byte
+	hasPos     bool
+	posX       float64
+	posY       float64
+}
+
+func containsControlChars(s string) bool {
+	for _, r := range s {
+		if (r >= 0x00 && r <= 0x08) || (r >= 0x0E && r <= 0x1F) || r == 0x7F {
+			return true
+		}
+	}
+	return false
+}
+
+func reverseRunes(s string) string {
+	runes := []rune(s)
+	for i, j := 0, len(runes)-1; i < j; i, j = i+1, j-1 {
+		runes[i], runes[j] = runes[j], runes[i]
+	}
+	return string(runes)
+}
+
+func stripCRAndLF(s string) string {
+	if !strings.ContainsAny(s, "\r\n") {
+		return s
+	}
+	var sb strings.Builder
+	sb.Grow(len(s))
+	for i := range len(s) {
+		if s[i] != '\r' && s[i] != '\n' {
+			sb.WriteByte(s[i])
+		}
+	}
+	return sb.String()
+}
+
+// extractTextFromStream extracts plain text (with trailing " ") or text array fragments.
+func extractTextFromStream(stream []byte, resourceObj *Object, page *Page, withWhitespace bool, visited map[string]struct{}) string {
+	parts := extractTextPartsFromStream(stream, resourceObj, page, withWhitespace, visited)
+	if !withWhitespace {
+		return strings.Join(parts, "")
+	}
+	return strings.Join(parts, "") + " "
+}
+
+func extractTextPartsFromStream(stream []byte, resourceObj *Object, page *Page, withWhitespace bool, visited map[string]struct{}) []string {
+	commands := parseContentStreamCommands(stream, false)
+	if len(commands) == 0 {
+		return nil
+	}
+
+	// Build local resource lookups (Form XObject's own resources take precedence over page).
+	var fonts map[string]*Font
+	var fontOrder []*Font
+	var xobjects map[string]*Object
+
+	if resourceObj != nil && resourceObj.kind == ObjectKindForm {
+		fonts, fontOrder = collectFontsFromHeader(resourceObj.header, resourceObj.doc)
+		xobjects = collectXObjectsFromHeader(resourceObj.header, resourceObj.doc)
+	}
+	if len(fonts) == 0 && page != nil {
+		fonts, fontOrder = page.fontsWithOrder()
+	}
+	if len(xobjects) == 0 && page != nil {
+		xobjects = page.XObjects()
+	}
+
+	var doc *Document
+	if resourceObj != nil {
+		doc = resourceObj.doc
+	}
+	if doc == nil && page != nil {
+		doc = page.doc
+	}
+
+	// Select default font (SPEC §3.6.3).
+	var currentFont *Font
+	if len(fontOrder) > 0 {
+		currentFont = fontOrder[0]
+	} else if doc != nil {
+		currentFont = doc.FirstFont()
+	}
+	if currentFont == nil {
+		currentFont = &Font{Object: &Object{doc: doc}, fromBytes: 1}
+	}
+	currentFontSize := 1.0
+
+	cm := identityMatrix()
+	var cmStack []matrix6
+	tm := identityMatrix()
+	tdX, tdY := 0.0, 0.0
+	tl := 0.0
+
+	hasPrevPos := false
+	prevX, prevY := 0.0, 0.0
+
+	var outParts []string
+	var revBuf []string
+	var mcStack []mcEntry
+
+	inActualText := func() *mcEntry {
+		for i := len(mcStack) - 1; i >= 0; i-- {
+			if mcStack[i].kind == mcActualText {
+				return &mcStack[i]
+			}
+		}
+		return nil
+	}
+	inReversed := func() bool {
+		for i := len(mcStack) - 1; i >= 0; i-- {
+			if mcStack[i].kind == mcReversedChars {
+				return true
+			}
+		}
+		return false
+	}
+
+	emitFragment := func(frag string, curX, curY, factorX, factorY float64) {
+		frag = stripCRAndLF(frag)
+		if !withWhitespace {
+			if inReversed() {
+				revBuf = append(revBuf, frag)
+			} else {
+				outParts = append(outParts, frag)
+			}
+			return
+		}
+
+		wsPrefix := ""
+		reversed := inReversed()
+		if hasPrevPos {
+			if math.Abs(curY-prevY) >= math.Abs(factorY)/4.0 && math.Abs(factorY) > 0 {
+				wsPrefix = "\n"
+			} else {
+				dx := curX - prevX
+				if reversed {
+					dx = prevX - curX
+				}
+				if dx >= math.Abs(factorX*7.0) && math.Abs(factorX) > 0 {
+					wsPrefix = "\t"
+				} else if dx >= math.Abs(factorX*2.0) && math.Abs(factorX) > 0 {
+					wsPrefix = " "
+				}
+			}
+		}
+
+		target := &outParts
+		if reversed {
+			target = &revBuf
+		}
+
+		var piece string
+		if reversed {
+			piece = frag + wsPrefix
+		} else {
+			if wsPrefix == " " && len(*target) > 0 && strings.HasSuffix((*target)[len(*target)-1], " ") {
+				(*target)[len(*target)-1] = strings.TrimSuffix((*target)[len(*target)-1], " ")
+			}
+			piece = wsPrefix + frag
+			// Collapse leading double spaces/tabs (SPEC §3.6.4).
+			for strings.HasPrefix(piece, "  ") || strings.HasPrefix(piece, "\t ") || strings.HasPrefix(piece, " \t") || strings.HasPrefix(piece, "\t\t") {
+				piece = " " + piece[2:]
+			}
+		}
+
+		*target = append(*target, piece)
+
+		runeLen := float64(utf8.RuneCountInString(frag))
+		prevX = curX - runeLen*(factorX/2.0)
+		prevY = curY
+		hasPrevPos = true
+	}
+
+	decodeWithFallback := func(ops []TextCommand, factorX float64) string {
+		decoded := currentFont.DecodeText(ops, math.Abs(factorX))
+		if containsControlChars(decoded) && len(fontOrder) > 1 {
+			for _, alt := range fontOrder {
+				if alt == nil || alt == currentFont {
+					continue
+				}
+				try := alt.DecodeText(ops, math.Abs(factorX))
+				if !containsControlChars(try) {
+					return try
+				}
+			}
+		}
+		return decoded
+	}
+
+	for _, cmd := range commands {
+		switch cmd.Operator {
+		case "q":
+			cmStack = append(cmStack, cm)
+
+		case "Q":
+			if len(cmStack) > 0 {
+				cm = cmStack[len(cmStack)-1]
+				cmStack = cmStack[:len(cmStack)-1]
+			}
+
+		case "cm":
+			if vals, ok := parseFloatOperands(cmd.Content, 6); ok {
+				opM := matrix6{vals[0], vals[1], vals[2], vals[3], vals[4], vals[5]}
+				cm = mulMatrix(opM, cm)
+			}
+
+		case "BT":
+			tm = identityMatrix()
+			tdX, tdY = 0, 0
+			tl = 0
+
+		case "ET":
+			// End of text block.
+
+		case "Tf":
+			fields := strings.Fields(cmd.Content)
+			if len(fields) >= 2 {
+				fontKey := fields[0]
+				if f := lookupFont(fonts, fontKey); f != nil {
+					currentFont = f
+					if sz, err := strconv.ParseFloat(fields[1], 64); err == nil && !math.IsNaN(sz) && !math.IsInf(sz, 0) {
+						currentFontSize = sz
+					}
+				}
+			}
+
+		case "Tm":
+			if vals, ok := parseFloatOperands(cmd.Content, 6); ok {
+				tm = matrix6{vals[0], vals[1], vals[2], vals[3], vals[4], vals[5]}
+				tdX, tdY = 0, 0
+			}
+
+		case "Td":
+			if vals, ok := parseFloatOperands(cmd.Content, 2); ok {
+				tdX += vals[0] * (tm[0] + tm[2])
+				tdY += vals[1] * (tm[1] + tm[3])
+			}
+
+		case "TD":
+			if vals, ok := parseFloatOperands(cmd.Content, 2); ok {
+				tl = -vals[1] * (tm[1] + tm[3])
+				tdX += vals[0] * (tm[0] + tm[2])
+				tdY += vals[1] * (tm[1] + tm[3])
+			}
+
+		case "TL":
+			if vals, ok := parseFloatOperands(cmd.Content, 1); ok {
+				tl = vals[0] * (tm[1] + tm[3])
+			}
+
+		case "T*":
+			tdX = 0
+			tdY -= tl
+			prevX = 0
+
+		case "Tj", "TJ", "'", `"`:
+			if cmd.Operator == "'" || cmd.Operator == `"` {
+				tdX = 0
+				tdY -= tl
+				prevX = 0
+			}
+			curX := cm[4] + tm[4] + tdX
+			curY := cm[5] + tm[5] + tdY
+			factorX := -currentFontSize * (tm[0] + tm[2])
+			factorY := currentFontSize * (tm[1] + tm[3])
+
+			if at := inActualText(); at != nil {
+				if !at.hasPos {
+					at.hasPos = true
+					at.posX = curX
+					at.posY = curY
+				}
+				continue
+			}
+
+			frag := decodeWithFallback(cmd.operands, factorX)
+			emitFragment(frag, curX, curY, factorX, factorY)
+
+		case "BDC":
+			if cmd.hasActualText {
+				mcStack = append(mcStack, mcEntry{
+					kind:       mcActualText,
+					actualText: cmd.actualText,
+				})
+			} else {
+				mcStack = append(mcStack, mcEntry{kind: mcOther})
+			}
+
+		case "BMC":
+			tag := strings.TrimSpace(cmd.Content)
+			if tag == "ReversedChars" {
+				// Flush any existing reversed buffer cleanly.
+				revBuf = revBuf[:0]
+				mcStack = append(mcStack, mcEntry{kind: mcReversedChars})
+			} else {
+				mcStack = append(mcStack, mcEntry{kind: mcOther})
+			}
+
+		case "EMC":
+			if len(mcStack) == 0 {
+				continue
+			}
+			top := mcStack[len(mcStack)-1]
+			mcStack = mcStack[:len(mcStack)-1]
+
+			switch top.kind {
+			case mcActualText:
+				if len(top.actualText) > 0 {
+					curX := cm[4] + tm[4] + tdX
+					curY := cm[5] + tm[5] + tdY
+					if top.hasPos {
+						curX, curY = top.posX, top.posY
+					}
+					factorX := -currentFontSize * (tm[0] + tm[2])
+					factorY := currentFontSize * (tm[1] + tm[3])
+					decoded := currentFont.DecodeContent(top.actualText)
+					emitFragment(decoded, curX, curY, factorX, factorY)
+				}
+			case mcReversedChars:
+				for _, frag := range revBuf {
+					outParts = append(outParts, reverseRunes(frag))
+				}
+				revBuf = revBuf[:0]
+			}
+
+		case "Do":
+			name := strings.TrimSpace(cmd.Content)
+			xobj := lookupXObject(xobjects, name)
+			if xobj == nil || xobj.kind != ObjectKindForm {
+				continue
+			}
+			if xobj.id != "" {
+				if _, seen := visited[xobj.id]; seen {
+					continue
+				}
+				visited[xobj.id] = struct{}{}
+			}
+			if withWhitespace {
+				xText := extractTextFromStream(xobj.content, xobj, page, true, visited)
+				if xText != " " && xText != "" {
+					outParts = append(outParts, strings.TrimRight(xText, " "))
+				}
+			} else {
+				xParts := extractTextPartsFromStream(xobj.content, xobj, page, false, visited)
+				outParts = append(outParts, xParts...)
+			}
+		}
+	}
+
+	// Flush any unclosed reversed buffer cleanly.
+	for _, frag := range revBuf {
+		outParts = append(outParts, reverseRunes(frag))
+	}
+
+	return outParts
+}
+
+func cleanResourceKey(key string) string {
+	var sb strings.Builder
+	for i := range len(key) {
+		b := key[i]
+		if (b >= '0' && b <= '9') || b == '.' || b == '_' || b == '-' {
+			sb.WriteByte(b)
+		}
+	}
+	return sb.String()
+}
+
+func lookupFont(fonts map[string]*Font, id string) *Font {
+	if len(fonts) == 0 {
+		return nil
+	}
+	if f, ok := fonts[id]; ok {
+		return f
+	}
+	if cleaned := cleanResourceKey(id); cleaned != "" {
+		if f, ok := fonts[cleaned]; ok {
+			return f
+		}
+	}
+	return nil
+}
+
+func lookupXObject(xobjects map[string]*Object, id string) *Object {
+	if len(xobjects) == 0 {
+		return nil
+	}
+	if obj, ok := xobjects[id]; ok {
+		return obj
+	}
+	if cleaned := cleanResourceKey(id); cleaned != "" {
+		if obj, ok := xobjects[cleaned]; ok {
+			return obj
+		}
+	}
+	return nil
+}
