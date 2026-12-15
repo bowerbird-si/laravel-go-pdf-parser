@@ -1,0 +1,431 @@
+package pdfparser_test
+
+import (
+	"bytes"
+	"compress/flate"
+	"compress/zlib"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	pdfparser "github.com/bowerbird-si/laravel-go-pdf-parser"
+)
+
+func buildMinimalTestPDF(objects map[int]string, trailerExtra map[string]string) []byte {
+	var buf bytes.Buffer
+	buf.WriteString("%PDF-1.4\n")
+
+	maxObj := 0
+	for n := range objects {
+		if n > maxObj {
+			maxObj = n
+		}
+	}
+	offsets := make(map[int]int, len(objects))
+	for i := 1; i <= maxObj; i++ {
+		body, ok := objects[i]
+		if !ok {
+			continue
+		}
+		offsets[i] = buf.Len()
+		fmt.Fprintf(&buf, "%d 0 obj\n%s\nendobj\n", i, body)
+	}
+
+	xrefOff := buf.Len()
+	size := maxObj + 1
+	fmt.Fprintf(&buf, "xref\n0 %d\n0000000000 65535 f \n", size)
+	for i := 1; i < size; i++ {
+		if off, ok := offsets[i]; ok {
+			fmt.Fprintf(&buf, "%010d 00000 n \n", off)
+		} else {
+			buf.WriteString("0000000000 65535 f \n")
+		}
+	}
+
+	var tparts []string
+	tparts = append(tparts, fmt.Sprintf("/Size %d", size))
+	for k, v := range trailerExtra {
+		tparts = append(tparts, fmt.Sprintf("/%s %s", k, v))
+	}
+	fmt.Fprintf(&buf, "trailer\n<< %s >>\nstartxref\n%d\n%%%%EOF\n", strings.Join(tparts, " "), xrefOff)
+	return buf.Bytes()
+}
+
+func makeStreamObj(dict string, payload []byte) string {
+	if dict == "" {
+		return fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(payload), string(payload))
+	}
+	return fmt.Sprintf("<< %s /Length %d >>\nstream\n%s\nendstream", dict, len(payload), string(payload))
+}
+
+func compressZlib(data []byte) []byte {
+	var buf bytes.Buffer
+	zw, _ := zlib.NewWriterLevel(&buf, zlib.BestCompression)
+	_, _ = zw.Write(data)
+	_ = zw.Close()
+	return buf.Bytes()
+}
+
+func TestSecurityDecompressionBombSingleStream(t *testing.T) {
+	// 10 MiB of zeroes compresses to ~10 KiB.
+	bomb := compressZlib(make([]byte, 10*1024*1024))
+	pdf := buildMinimalTestPDF(map[int]string{
+		1: "<< /Type /Catalog /Pages 2 0 R >>",
+		2: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		3: "<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>",
+		4: makeStreamObj("/Filter /FlateDecode", bomb),
+	}, map[string]string{"Root": "1 0 R"})
+
+	p, err := pdfparser.New(
+		pdfparser.WithDecodeMemoryLimit(64*1024),
+		pdfparser.WithIgnoreFilterDecodingErrors(false),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = p.ParseBytes(pdf)
+	var le *pdfparser.LimitError
+	if !errors.Is(err, pdfparser.ErrLimitExceeded) || !errors.As(err, &le) || le.Kind != pdfparser.LimitDecodeMemory {
+		t.Fatalf("expected LimitError(decode_memory_limit), got %v", err)
+	}
+}
+
+func TestSecurityMultiStreamCumulativeBudget(t *testing.T) {
+	// 20 streams each decompressing to 64 KiB (under 128 KiB per-stream cap,
+	// but 1280 KiB total > 512 KiB per-document cap).
+	chunk := compressZlib(bytes.Repeat([]byte("X"), 64*1024))
+	objs := map[int]string{
+		1: "<< /Type /Catalog /Pages 2 0 R >>",
+		2: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		3: "<< /Type /Page /Parent 2 0 R >>",
+	}
+	for i := 4; i < 24; i++ {
+		objs[i] = makeStreamObj("/Filter /FlateDecode", chunk)
+	}
+	pdf := buildMinimalTestPDF(objs, map[string]string{"Root": "1 0 R"})
+
+	p, err := pdfparser.New(
+		pdfparser.WithDecodeMemoryLimit(128*1024),
+		pdfparser.WithMaxTotalDecodedBytes(512*1024),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = p.ParseBytes(pdf)
+	var le *pdfparser.LimitError
+	if !errors.Is(err, pdfparser.ErrLimitExceeded) || !errors.As(err, &le) || le.Kind != pdfparser.LimitTotalDecodedBytes {
+		t.Fatalf("expected LimitError(max_total_decoded_bytes), got %v", err)
+	}
+}
+
+func TestSecurityMaxInputBytes(t *testing.T) {
+	pdf := buildMinimalTestPDF(map[int]string{
+		1: "<< /Type /Catalog /Pages 2 0 R >>",
+		2: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		3: "<< /Type /Page /Parent 2 0 R >>",
+	}, map[string]string{"Root": "1 0 R"})
+
+	p, err := pdfparser.New(pdfparser.WithMaxInputBytes(32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.ParseBytes(pdf); !errors.Is(err, pdfparser.ErrLimitExceeded) {
+		t.Fatalf("ParseBytes: expected ErrLimitExceeded, got %v", err)
+	}
+	if _, err := p.ParseReader(bytes.NewReader(pdf)); !errors.Is(err, pdfparser.ErrLimitExceeded) {
+		t.Fatalf("ParseReader: expected ErrLimitExceeded, got %v", err)
+	}
+	tmp := filepath.Join(t.TempDir(), "tiny.pdf")
+	if err := os.WriteFile(tmp, pdf, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.ParseFile(tmp); !errors.Is(err, pdfparser.ErrLimitExceeded) {
+		t.Fatalf("ParseFile: expected ErrLimitExceeded, got %v", err)
+	}
+}
+
+func TestSecurityDeepNestingAndCommentRunsStackSafe(t *testing.T) {
+	// 8000 nested arrays + 20000 consecutive comment lines must not overflow the stack.
+	deepArr := strings.Repeat("[", 8000) + "1" + strings.Repeat("]", 8000)
+	deepDict := strings.Repeat("<< /A ", 6000) + "1" + strings.Repeat(" >>", 6000)
+	comments := strings.Repeat("% comment line\n", 20000)
+
+	pdf := buildMinimalTestPDF(map[int]string{
+		1: comments + "<< /Type /Catalog /Pages 2 0 R >>",
+		2: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		3: "<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>",
+		4: makeStreamObj("", []byte("BT (Safe) Tj ET")),
+		5: deepArr,
+		6: deepDict,
+	}, map[string]string{"Root": "1 0 R"})
+
+	doc, err := pdfparser.ParseBytes(pdf)
+	if err != nil {
+		t.Fatalf("deep nesting parse failed: %v", err)
+	}
+	txt, err := doc.Text()
+	if err != nil || txt != "Safe" {
+		t.Fatalf("got text %q, err %v", txt, err)
+	}
+}
+
+func TestSecurityCyclicPrevXRef(t *testing.T) {
+	// Self-referencing /Prev points back to the xref table's own offset.
+	var buf bytes.Buffer
+	buf.WriteString("%PDF-1.4\n")
+	o1 := buf.Len()
+	buf.WriteString("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+	o2 := buf.Len()
+	buf.WriteString("2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n")
+	o3 := buf.Len()
+	buf.WriteString("3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>\nendobj\n")
+	o4 := buf.Len()
+	buf.WriteString("4 0 obj\n" + makeStreamObj("", []byte("BT (Cycle OK) Tj ET")) + "\nendobj\n")
+
+	xrefOff := buf.Len()
+	fmt.Fprintf(&buf, "xref\n0 5\n0000000000 65535 f \n%010d 00000 n \n%010d 00000 n \n%010d 00000 n \n%010d 00000 n \n", o1, o2, o3, o4)
+	fmt.Fprintf(&buf, "trailer\n<< /Size 5 /Root 1 0 R /Prev %d >>\nstartxref\n%d\n%%%%EOF\n", xrefOff, xrefOff)
+
+	doc, err := pdfparser.ParseBytes(buf.Bytes())
+	if err != nil {
+		t.Fatalf("cyclic /Prev failed: %v", err)
+	}
+	txt, err := doc.Text()
+	if err != nil || txt != "Cycle OK" {
+		t.Fatalf("got %q, err %v", txt, err)
+	}
+}
+
+func TestSecurityXRefAndObjectCountCaps(t *testing.T) {
+	pdf := buildMinimalTestPDF(map[int]string{
+		1: "<< /Type /Catalog /Pages 2 0 R >>",
+		2: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		3: "<< /Type /Page /Parent 2 0 R >>",
+		4: "<< /A 1 >>",
+		5: "<< /B 2 >>",
+	}, map[string]string{"Root": "1 0 R"})
+
+	if _, err := pdfparser.ParseBytes(pdf, pdfparser.WithMaxXRefEntries(3)); !errors.Is(err, pdfparser.ErrLimitExceeded) {
+		t.Fatalf("expected ErrLimitExceeded for MaxXRefEntries, got %v", err)
+	}
+	if _, err := pdfparser.ParseBytes(pdf, pdfparser.WithMaxObjects(2)); !errors.Is(err, pdfparser.ErrLimitExceeded) {
+		t.Fatalf("expected ErrLimitExceeded for MaxObjects, got %v", err)
+	}
+}
+
+func TestSecurityCyclicIndirectRefs(t *testing.T) {
+	// Cyclic /Filter and /Length indirect references and cyclic header details must terminate cleanly.
+	pdf := buildMinimalTestPDF(map[int]string{
+		1: "<< /Type /Catalog /Pages 2 0 R /Self 1 0 R >>",
+		2: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		3: "<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>",
+		4: "<< /Filter 5 0 R /Length 6 0 R >>\nstream\nBT (Ref OK) Tj ET\nendstream",
+		5: "5 0 R",
+		6: "6 0 R",
+	}, map[string]string{"Root": "1 0 R"})
+
+	doc, err := pdfparser.ParseBytes(pdf)
+	if err != nil {
+		t.Fatalf("cyclic indirect refs failed: %v", err)
+	}
+	_ = doc.ObjectByID("1_0").Details(true)
+	txt, err := doc.Text()
+	if err != nil || txt != "Ref OK" {
+		t.Fatalf("got %q, err %v", txt, err)
+	}
+}
+
+func TestSecurityDiamondDAGFormXObject(t *testing.T) {
+	// 25-level diamond DAG where each level invokes the next level twice (2^25 naive paths).
+	objs := map[int]string{
+		1: "<< /Type /Catalog /Pages 2 0 R >>",
+		2: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		3: "<< /Type /Page /Parent 2 0 R /Resources << /XObject << /F0 10 0 R >> >> /Contents 4 0 R >>",
+		4: makeStreamObj("", []byte("/F0 Do /F0 Do")),
+	}
+	for lvl := 0; lvl < 25; lvl++ {
+		id := 10 + lvl
+		nextID := id + 1
+		if lvl < 24 {
+			objs[id] = makeStreamObj(
+				fmt.Sprintf("/Type /XObject /Subtype /Form /Resources << /XObject << /N %d 0 R >> >>", nextID),
+				[]byte("/N Do /N Do"),
+			)
+		} else {
+			objs[id] = makeStreamObj("/Type /XObject /Subtype /Form", []byte("BT (Leaf) Tj ET"))
+		}
+	}
+	pdf := buildMinimalTestPDF(objs, map[string]string{"Root": "1 0 R"})
+
+	start := time.Now()
+	doc, err := pdfparser.ParseBytes(pdf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	txt, err := doc.Text()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if txt != "Leaf" {
+		t.Fatalf("expected Leaf, got %q", txt)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("diamond DAG took too long: %v", elapsed)
+	}
+}
+
+func TestSecurityCMapBFRangeSpanCap(t *testing.T) {
+	hugeCMap := "begincmap\n1 begincodespacerange\n<00000000> <FFFFFFFF>\nendcodespacerange\n1 beginbfrange\n<00000000> <FFFFFFFF> <0000>\nendbfrange\nendcmap\n"
+	pdf := buildMinimalTestPDF(map[int]string{
+		1: "<< /Type /Catalog /Pages 2 0 R >>",
+		2: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		3: "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 4 0 R >> >> /Contents 6 0 R >>",
+		4: "<< /Type /Font /Subtype /Type0 /BaseFont /BombFont /ToUnicode 5 0 R >>",
+		5: makeStreamObj("", []byte(hugeCMap)),
+		6: makeStreamObj("", []byte("BT /F1 12 Tf (A) Tj ET")),
+	}, map[string]string{"Root": "1 0 R"})
+
+	start := time.Now()
+	doc, err := pdfparser.ParseBytes(pdf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = doc.Text()
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("huge bfrange took too long: %v", elapsed)
+	}
+}
+
+func TestSecurityXMPXXEAndLimits(t *testing.T) {
+	doc, err := pdfparser.NewDocument(
+		pdfparser.WithMaxXMPBytes(1024),
+		pdfparser.WithMaxXMPDepth(10),
+		pdfparser.WithMaxXMPNodes(50),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. XXE DOCTYPE must be rejected cleanly.
+	xxe := `<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>&xxe;</dc:title></rdf:Description></rdf:RDF></x:xmpmeta>`
+	doc.ExtractXMPMetadata(xxe)
+	if _, exists := doc.Details()["dc:title"]; exists {
+		t.Fatalf("XXE packet should have been rejected")
+	}
+
+	// 2. Deep nesting (> 10) must be ignored cleanly.
+	deep := strings.Repeat("<a>", 20) + "x" + strings.Repeat("</a>", 20)
+	doc.ExtractXMPMetadata(deep)
+
+	// 3. Oversized (> 1024 bytes) must be ignored cleanly.
+	oversized := "<x:xmpmeta><dc:title>" + strings.Repeat("A", 2000) + "</dc:title></x:xmpmeta>"
+	doc.ExtractXMPMetadata(oversized)
+	if _, exists := doc.Details()["dc:title"]; exists {
+		t.Fatalf("oversized XMP should have been ignored")
+	}
+
+	// 4. Too many nodes (> 50) must be ignored cleanly.
+	var sb strings.Builder
+	sb.WriteString(`<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/">`)
+	for i := range 60 {
+		fmt.Fprintf(&sb, "<dc:k%d>v</dc:k%d>", i, i)
+	}
+	sb.WriteString(`</rdf:Description></rdf:RDF></x:xmpmeta>`)
+	doc.ExtractXMPMetadata(sb.String())
+	if _, exists := doc.Details()["dc:k0"]; exists {
+		t.Fatalf("over-node XMP should have been ignored")
+	}
+}
+
+func TestSecurityFlateBadAdlerAndRawFallbackInMemory(t *testing.T) {
+	// Zlib header + valid raw deflate payload + corrupted Adler-32 trailer.
+	z := compressZlib([]byte("fallback ok"))
+	corruptTrailer := append([]byte(nil), z...)
+	corruptTrailer[len(corruptTrailer)-1] ^= 0xFF
+
+	got, err := pdfparser.DecodeFilter("FlateDecode", corruptTrailer, 1024)
+	if err != nil || string(got) != "fallback ok" {
+		t.Fatalf("corrupt Adler-32 fallback: got %q, err %v", got, err)
+	}
+
+	// Raw deflate without zlib header.
+	var raw bytes.Buffer
+	fw, _ := flate.NewWriter(&raw, flate.DefaultCompression)
+	_, _ = fw.Write([]byte("pure raw deflate"))
+	_ = fw.Close()
+	got, err = pdfparser.DecodeFilter("FlateDecode", raw.Bytes(), 1024)
+	if err != nil || string(got) != "pure raw deflate" {
+		t.Fatalf("raw deflate fallback: got %q, err %v", got, err)
+	}
+}
+
+func TestSecurityCRLFLineEndingFallback(t *testing.T) {
+	// Build an LF PDF, then convert LF -> CRLF without updating startxref offset.
+	lfPDF := buildMinimalTestPDF(map[int]string{
+		1: "<< /Type /Catalog /Pages 2 0 R >>",
+		2: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		3: "<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>",
+		4: makeStreamObj("", []byte("BT (CRLF Recovered) Tj ET")),
+	}, map[string]string{"Root": "1 0 R"})
+	crlfPDF := bytes.ReplaceAll(lfPDF, []byte("\n"), []byte("\r\n"))
+
+	doc, err := pdfparser.ParseBytes(crlfPDF)
+	if err != nil {
+		t.Fatalf("CRLF fallback parse failed: %v", err)
+	}
+	txt, err := doc.Text()
+	if err != nil || txt != "CRLF Recovered" {
+		t.Fatalf("got %q, err %v", txt, err)
+	}
+}
+
+func TestSecurityConcurrentParsingRaceFree(t *testing.T) {
+	pdfsDir := filepath.Join("testdata", "conformance", "pdfs")
+	entries, err := os.ReadDir(pdfsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var samples [][]byte
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".pdf") {
+			b, err := os.ReadFile(filepath.Join(pdfsDir, e.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			samples = append(samples, b)
+		}
+	}
+
+	p, err := pdfparser.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	for g := range 8 {
+		wg.Add(1)
+		go func(seed int) {
+			defer wg.Done()
+			for i := range samples {
+				raw := samples[(i+seed)%len(samples)]
+				doc, err := p.ParseBytes(raw)
+				if err != nil {
+					continue
+				}
+				_, _ = doc.Text()
+				_ = doc.Details()
+				if pages, err := doc.Pages(); err == nil {
+					for _, pg := range pages {
+						_ = pg.DataTm()
+					}
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+}

@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("<< /Type /Page /Kids [1 0 R 2 0 R] /Date (D:20261215123045+01'00') /Hex <FEFF00480069> >>")

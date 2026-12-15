@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("BT /F1 12 Tf 72 720 Td [(He) -60 (llo)] TJ BI /W 2 /H 2 ID \x00\xff EI ET")
