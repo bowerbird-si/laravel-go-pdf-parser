@@ -18,433 +18,718 @@ source = "github.com/bowerbird-si/laravel-rust-pdf-parser@aa9b7b299721c9ff6c5e94
 path = "testdata/conformance"
 
 [parity]
-level = "partial"
+level = "full"
 verified = 2026-12-15
-
-# Ability rows are synced from the fixture owner by `scripts/kit parity sync` as `planned`.
 
 [[ability]]
 id = "parser.parse_content"
 upstream = "Parser::parseContent(string $content): Document"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/config_errors/parser-error-empty-input",
+  "conformance_test.go::TestConformanceSuite/config_errors/parser-error-missing-header",
+  "conformance_test.go::TestConformanceSuite/config_errors/parser-error-empty-object-list",
+]
 
 [[ability]]
 id = "parser.parse_file"
 upstream = "Parser::parseFile(string $filename): Document"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/config_errors/parser-parse-file-simple",
+  "security_test.go::TestSecurityMaxInputBytes",
+]
 
 [[ability]]
 id = "parser.get_config"
 upstream = "Parser::getConfig(): Config"
-status = "planned"
+status = "covered"
 core = false
+tests = ["abilities_test.go::TestParserGetConfigAndOptions"]
 
 [[ability]]
 id = "parser.cfg.ignore_filter_decoding_errors"
 upstream = "Parser::__construct(['ignore_filter_decoding_errors' => bool])"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "conformance_test.go::TestConformanceSuite/config_errors/parser-corrupt-flate-ignored-by-default",
+  "conformance_test.go::TestConformanceSuite/config_errors/parser-corrupt-flate-strict-error",
+]
 
 [[ability]]
 id = "parser.cfg.ignore_missing_filter_decoders"
 upstream = "Parser::__construct(['ignore_missing_filter_decoders' => bool])"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "conformance_test.go::TestConformanceSuite/config_errors/parser-unsupported-filter-in-pdf",
+  "abilities_test.go::TestParserMissingFilterDecodersStrict",
+]
 
 [[ability]]
 id = "config.font_space_limit"
 upstream = "Config::getFontSpaceLimit() / setFontSpaceLimit(int = -50)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/layout_tm/layout-tj-spacing-default",
+  "conformance_test.go::TestConformanceSuite/layout_tm/layout-tj-spacing-limit-neg20",
+  "conformance_test.go::TestConformanceSuite/layout_tm/layout-tj-spacing-limit-neg100",
+  "conformance_test.go::TestConformanceSuite/layout_tm/layout-tj-spacing-limit-neg250",
+]
 
 [[ability]]
 id = "config.horizontal_offset"
 upstream = "Config::getHorizontalOffset() / setHorizontalOffset(string = ' ')"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/config_errors/config-all-defaults",
+  "abilities_test.go::TestParserGetConfigAndOptions",
+]
 
 [[ability]]
 id = "config.pdf_whitespaces"
 upstream = "Config::getPdfWhitespaces() / setPdfWhitespaces(string)"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "conformance_test.go::TestConformanceSuite/config_errors/config-all-defaults",
+  "abilities_test.go::TestParserGetConfigAndOptions",
+]
 
 [[ability]]
 id = "config.pdf_whitespaces_regex"
 upstream = "Config::getPdfWhitespacesRegex() / setPdfWhitespacesRegex(string)"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "conformance_test.go::TestConformanceSuite/config_errors/config-all-defaults",
+  "abilities_test.go::TestParserGetConfigAndOptions",
+]
 
 [[ability]]
 id = "config.retain_image_content"
 upstream = "Config::getRetainImageContent() / setRetainImageContent(bool = true)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/config_errors/config-retain-image-true",
+  "conformance_test.go::TestConformanceSuite/config_errors/config-retain-image-false",
+]
 
 [[ability]]
 id = "config.decode_memory_limit"
 upstream = "Config::getDecodeMemoryLimit() / setDecodeMemoryLimit(int = 0)"
-status = "planned"
+status = "diverged"
 core = true
+reason = "Defaults to 64 MiB (67,108,864 bytes) per stream plus a 256 MiB per-document total cap instead of PHP's 0 (unlimited) to stop decompression-bomb memory exhaustion; explicit caller limits including 0 work identically to PHP."
+tests = [
+  "conformance_test.go::TestConformanceSuite/config_errors/config-decode-memory-limit-allows",
+  "conformance_test.go::TestConformanceSuite/config_errors/config-decode-memory-limit-caps",
+  "security_test.go::TestSecurityDecompressionBombSingleStream",
+  "security_test.go::TestSecurityMultiStreamCumulativeBudget",
+]
 
 [[ability]]
 id = "config.max_nesting_depth"
 upstream = "Config::getMaxNestingDepth() / setMaxNestingDepth(int = 5000)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/config_errors/config-max-nesting-depth-default",
+  "conformance_test.go::TestConformanceSuite/config_errors/config-max-nesting-depth-tight",
+  "security_test.go::TestSecurityDeepNestingAndCommentRunsStackSafe",
+]
 
 [[ability]]
 id = "config.data_tm_font_info"
 upstream = "Config::getDataTmFontInfoHasToBeIncluded() / setDataTmFontInfoHasToBeIncluded(bool = false)"
-status = "planned"
+status = "covered"
 core = false
+tests = ["conformance_test.go::TestConformanceSuite/layout_tm/layout-data-tm-with-font-info"]
 
 [[ability]]
 id = "config.ignore_encryption"
 upstream = "Config::getIgnoreEncryption() / setIgnoreEncryption(bool = false)"
-status = "planned"
+status = "covered"
 core = false
+tests = ["conformance_test.go::TestConformanceSuite/xref_objects/xref-encrypted-ignored-when-configured"]
 
 [[ability]]
 id = "xref.table"
 upstream = "Cross-reference table, /Prev incremental chains, and trailer dictionary"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/xref_objects/xref-incremental-text",
+  "conformance_test.go::TestConformanceSuite/xref_objects/xref-incremental-details",
+  "conformance_test.go::TestConformanceSuite/config_errors/parser-error-missing-startxref",
+  "conformance_test.go::TestConformanceSuite/config_errors/parser-error-startxref-out-of-bounds",
+  "conformance_test.go::TestConformanceSuite/config_errors/parser-error-missing-trailer",
+  "security_test.go::TestSecurityCyclicPrevXRef",
+]
 
 [[ability]]
 id = "xref.stream"
 upstream = "Cross-reference streams (/Type /XRef, /W, /Index, /Prev, entry types 0/1/2)"
-status = "planned"
+status = "covered"
 core = true
+tests = ["conformance_test.go::TestConformanceSuite/xref_objects/xref-stream-plain-text"]
 
 [[ability]]
 id = "xref.stream.png_predictor"
 upstream = "Cross-reference stream PNG predictors (/DecodeParms /Predictor 10-14, /Columns)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/xref_objects/xref-stream-png-up-text",
+  "conformance_test.go::TestConformanceSuite/xref_objects/xref-stream-png-up-details",
+  "filters_test.go::TestFiltersBasic",
+]
 
 [[ability]]
 id = "xref.object_stream"
 upstream = "Compressed object streams (/Type /ObjStm, /N, /First)"
-status = "planned"
+status = "covered"
 core = true
+tests = ["conformance_test.go::TestConformanceSuite/xref_objects/xref-stream-plain-details"]
 
 [[ability]]
 id = "xref.line_endings"
 upstream = "Leading bytes before %PDF- and CRLF-to-LF xref offset fallback"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "conformance_test.go::TestConformanceSuite/xref_objects/xref-leading-junk-stripped",
+  "security_test.go::TestSecurityCRLFLineEndingFallback",
+]
 
 [[ability]]
 id = "xref.encryption_detection"
 upstream = "Reject documents with trailer /Encrypt entry unless ignoreEncryption is set"
-status = "planned"
+status = "covered"
 core = true
+tests = ["conformance_test.go::TestConformanceSuite/xref_objects/xref-encrypted-rejected-default"]
 
 [[ability]]
 id = "filter.flate"
 upstream = "FilterHelper::decodeFilter('FlateDecode', $data, $limit)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/filters/filter-flate-valid",
+  "conformance_test.go::TestConformanceSuite/filters/filter-flate-empty-error",
+  "conformance_test.go::TestConformanceSuite/filters/filter-flate-invalid-error",
+  "conformance_test.go::TestConformanceSuite/filters/filter-flate-pdf-stream",
+  "security_test.go::TestSecurityFlateBadAdlerAndRawFallbackInMemory",
+]
 
 [[ability]]
 id = "filter.lzw"
 upstream = "FilterHelper::decodeFilter('LZWDecode', $data, $limit)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/filters/filter-lzw-valid",
+  "conformance_test.go::TestConformanceSuite/filters/filter-lzw-memory-limit-exceeded",
+  "conformance_test.go::TestConformanceSuite/filters/filter-lzw-pdf-stream",
+]
 
 [[ability]]
 id = "filter.ascii_hex"
 upstream = "FilterHelper::decodeFilter('ASCIIHexDecode', $data)"
-status = "planned"
+status = "diverged"
 core = true
+reason = "Follows ISO 32000-1 section 7.4.2 for an odd final hex digit before '>' by padding a trailing '0' (414> decodes to 0x41 0x40 instead of PHP's 0x41 0x04); all other ASCIIHexDecode cases match PHP."
+tests = [
+  "conformance_test.go::TestConformanceSuite/filters/filter-asciihex-valid",
+  "conformance_test.go::TestConformanceSuite/filters/filter-asciihex-odd-with-eod",
+  "conformance_test.go::TestConformanceSuite/filters/filter-asciihex-odd-without-eod-error",
+  "conformance_test.go::TestConformanceSuite/filters/filter-asciihex-invalid-char-error",
+  "conformance_test.go::TestConformanceSuite/filters/filter-asciihex-pdf-stream",
+]
 
 [[ability]]
 id = "filter.ascii85"
 upstream = "FilterHelper::decodeFilter('ASCII85Decode', $data)"
-status = "planned"
+status = "diverged"
 core = true
+reason = "Supports the ISO 32000-1 section 7.4.3 standalone 'z' zero-tuple shortcut at group position 0 (expanding 'z' to four zero bytes instead of raising an error); all other ASCII85Decode cases match PHP."
+tests = [
+  "conformance_test.go::TestConformanceSuite/filters/filter-ascii85-basic",
+  "conformance_test.go::TestConformanceSuite/filters/filter-ascii85-with-prefix",
+  "conformance_test.go::TestConformanceSuite/filters/filter-ascii85-z-shortcut",
+  "conformance_test.go::TestConformanceSuite/filters/filter-ascii85-partial-2chars",
+  "conformance_test.go::TestConformanceSuite/filters/filter-ascii85-partial-3chars",
+  "conformance_test.go::TestConformanceSuite/filters/filter-ascii85-partial-4chars",
+  "conformance_test.go::TestConformanceSuite/filters/filter-ascii85-single-char-error",
+  "conformance_test.go::TestConformanceSuite/filters/filter-ascii85-z-mid-group-error",
+]
 
 [[ability]]
 id = "filter.run_length"
 upstream = "FilterHelper::decodeFilter('RunLengthDecode', $data, $limit)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/filters/filter-rle-valid",
+  "conformance_test.go::TestConformanceSuite/filters/filter-rle-memory-limit-exceeded",
+  "conformance_test.go::TestConformanceSuite/filters/filter-rle-pdf-stream",
+]
 
 [[ability]]
 id = "filter.chain"
 upstream = "Chained /Filter arrays, indirect /Filter resolution, and /Length truncation"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/filters/filter-chain-ascii85-flate-pdf",
+  "abilities_test.go::TestFilterChainIndirectFilterAndLengthTruncation",
+]
 
 [[ability]]
 id = "filter.unsupported"
 upstream = "FilterHelper::getAvailableFilters() and unimplemented/unknown filter handling"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "conformance_test.go::TestConformanceSuite/filters/filter-available-list",
+  "conformance_test.go::TestConformanceSuite/filters/filter-unimplemented-dct",
+  "conformance_test.go::TestConformanceSuite/filters/filter-unimplemented-jpx",
+  "conformance_test.go::TestConformanceSuite/filters/filter-unimplemented-ccitt",
+  "conformance_test.go::TestConformanceSuite/filters/filter-unimplemented-jbig2",
+  "conformance_test.go::TestConformanceSuite/filters/filter-unimplemented-crypt",
+  "conformance_test.go::TestConformanceSuite/filters/filter-unknown-passthrough",
+]
 
 [[ability]]
 id = "document.get_text"
 upstream = "Document::getText(?int $pageLimit = null): string"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/document/document-text-simple-hello",
+  "conformance_test.go::TestConformanceSuite/document/document-text-multipage-all",
+  "conformance_test.go::TestConformanceSuite/document/document-text-multipage-limit-1",
+  "conformance_test.go::TestConformanceSuite/document/document-text-multipage-limit-2",
+  "conformance_test.go::TestConformanceSuite/document/document-text-multipage-limit-0",
+]
 
 [[ability]]
 id = "document.get_pages"
 upstream = "Document::getPages() and Pages::getPages(bool $deep = false)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/document/document-pages-nested-tree",
+  "conformance_test.go::TestConformanceSuite/document/document-pages-fallback-page-only",
+  "conformance_test.go::TestConformanceSuite/document/document-pages-missing-catalog",
+  "conformance_test.go::TestConformanceSuite/document/document-pages-cyclic-tree",
+  "abilities_test.go::TestDocumentSetObjectsTrailerAndPagesShallowDeep",
+]
 
 [[ability]]
 id = "document.get_details"
 upstream = "Document::getDetails(): array"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/metadata/metadata-simple-info",
+  "conformance_test.go::TestConformanceSuite/metadata/metadata-info-pdfdoc-utf16-and-xmp",
+]
 
 [[ability]]
 id = "document.xmp_metadata"
 upstream = "Document::extractXMPMetadata(string $content): void"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/metadata/metadata-info-pdfdoc-utf16-and-xmp",
+  "conformance_test.go::TestConformanceSuite/metadata/metadata-xmp-non-pdf-ignored",
+  "conformance_test.go::TestConformanceSuite/metadata/metadata-xmp-direct-merge-and-empty",
+  "conformance_test.go::TestConformanceSuite/metadata/metadata-xmp-malformed-xml-ignored",
+  "security_test.go::TestSecurityXMPXXEAndLimits",
+]
 
 [[ability]]
 id = "document.get_objects"
 upstream = "Document::getObjects(): PDFObject[]"
-status = "planned"
+status = "covered"
 core = true
+tests = ["conformance_test.go::TestConformanceSuite/document/document-objects-summary"]
 
 [[ability]]
 id = "document.get_object_by_id"
 upstream = "Document::getObjectById(string $id)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/document/document-object-by-id-present",
+  "conformance_test.go::TestConformanceSuite/document/document-object-by-id-missing",
+]
 
 [[ability]]
 id = "document.get_objects_by_type"
 upstream = "Document::getObjectsByType($type, $subtype) / hasObjectsByType($type, $subtype)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/document/document-objects-by-type-font",
+  "conformance_test.go::TestConformanceSuite/document/document-objects-by-type-subtype",
+  "conformance_test.go::TestConformanceSuite/document/document-objects-by-type-absent",
+]
 
 [[ability]]
 id = "document.get_dictionary"
 upstream = "Document::getDictionary(): array"
-status = "planned"
+status = "covered"
 core = false
+tests = ["conformance_test.go::TestConformanceSuite/document/document-dictionary-index"]
 
 [[ability]]
 id = "document.get_fonts"
 upstream = "Document::getFonts(): Font[] / Document::getFirstFont(): ?Font"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/document/document-fonts-and-first",
+  "conformance_test.go::TestConformanceSuite/document/document-fonts-empty",
+]
 
 [[ability]]
 id = "document.get_trailer"
 upstream = "Document::getTrailer(): Header"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/document/document-trailer-classic",
+  "conformance_test.go::TestConformanceSuite/document/document-trailer-xref-stream",
+]
 
 [[ability]]
 id = "document.set_objects_and_trailer"
 upstream = "Document::setObjects() / setTrailer() / init()"
-status = "planned"
+status = "covered"
 core = false
+tests = ["abilities_test.go::TestDocumentSetObjectsTrailerAndPagesShallowDeep"]
 
 [[ability]]
 id = "page.get_text"
 upstream = "Page::getText(?Page $page = null): string"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/page_text/page-text-simple",
+  "conformance_test.go::TestConformanceSuite/page_text/page-text-contents-array",
+  "conformance_test.go::TestConformanceSuite/layout_tm/layout-text-positioning",
+]
 
 [[ability]]
 id = "page.get_text_array"
 upstream = "Page::getTextArray(?Page $page = null): array"
-status = "planned"
+status = "covered"
 core = true
+tests = ["conformance_test.go::TestConformanceSuite/page_text/page-text-array-simple"]
 
 [[ability]]
 id = "page.get_details"
 upstream = "Page::getDetails(bool $deep = true): array"
-status = "planned"
+status = "covered"
 core = true
+tests = ["conformance_test.go::TestConformanceSuite/page_text/page-details-simple"]
 
 [[ability]]
 id = "page.get_fonts"
 upstream = "Page::getFonts() / Page::getFont(string $id)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/document/document-pages-nested-tree",
+  "abilities_test.go::TestPageFontsPageNumberRawAndFPDFCompat",
+]
 
 [[ability]]
 id = "page.get_xobjects"
 upstream = "Page::getXObjects() / Page::getXObject(string $id)"
-status = "planned"
+status = "covered"
 core = true
+tests = ["conformance_test.go::TestConformanceSuite/page_text/page-xobjects-list"]
 
 [[ability]]
 id = "page.xobject_form"
 upstream = "Form XObject (Do operator) text extraction with cycle/DAG guard and Image skip"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/page_text/page-xobject-form-text",
+  "conformance_test.go::TestConformanceSuite/page_text/page-xobject-cycle-and-repeat",
+  "security_test.go::TestSecurityDiamondDAGFormXObject",
+]
 
 [[ability]]
 id = "page.marked_content.actual_text"
 upstream = "Marked-content BDC /ActualText ... EMC replacement"
-status = "planned"
+status = "covered"
 core = true
+tests = ["conformance_test.go::TestConformanceSuite/page_text/page-marked-actual-text"]
 
 [[ability]]
 id = "page.marked_content.reversed_chars"
 upstream = "Marked-content BMC /ReversedChars ... EMC character reversal"
-status = "planned"
+status = "covered"
 core = false
+tests = ["conformance_test.go::TestConformanceSuite/page_text/page-marked-reversed-chars"]
 
 [[ability]]
 id = "page.inline_images"
 upstream = "Inline image block (BI ... ID ... EI) skipping without corrupting literal strings"
-status = "planned"
+status = "covered"
 core = true
+tests = ["conformance_test.go::TestConformanceSuite/page_text/page-inline-image-skipped"]
 
 [[ability]]
 id = "page.get_data_tm"
 upstream = "Page::getDataTm(?array $dataCommands = null): array"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/layout_tm/layout-data-tm-default",
+  "conformance_test.go::TestConformanceSuite/layout_tm/layout-data-tm-with-font-info",
+]
 
 [[ability]]
 id = "page.get_text_xy"
 upstream = "Page::getTextXY(?float $x, ?float $y, float $xError = 0, float $yError = 0): array"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/layout_tm/layout-text-xy-by-y",
+  "conformance_test.go::TestConformanceSuite/layout_tm/layout-text-xy-by-x",
+  "conformance_test.go::TestConformanceSuite/layout_tm/layout-text-xy-exact-box",
+  "conformance_test.go::TestConformanceSuite/layout_tm/layout-text-xy-both-null",
+]
 
 [[ability]]
 id = "page.get_page_number"
 upstream = "Page::getPageNumber(): int"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "conformance_test.go::TestConformanceSuite/document/document-pages-nested-tree",
+  "abilities_test.go::TestPageFontsPageNumberRawAndFPDFCompat",
+]
 
 [[ability]]
 id = "page.extract_raw_and_commands"
 upstream = "Page::extractRawData() / extractDecodedRawData() / getDataCommands()"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "conformance_test.go::TestConformanceSuite/page_text/page-data-commands-layout",
+  "abilities_test.go::TestPageFontsPageNumberRawAndFPDFCompat",
+]
 
 [[ability]]
 id = "page.fpdf_compat"
 upstream = "Page::isFpdf() / getPDFObjectForFpdf() / createPDFObjectForFpdf() / createPageForFpdf()"
-status = "planned"
+status = "covered"
 core = false
+tests = ["abilities_test.go::TestPageFontsPageNumberRawAndFPDFCompat"]
 
 [[ability]]
 id = "font.metadata"
 upstream = "Font::getName() / getType() / getDetails()"
-status = "planned"
+status = "covered"
 core = true
+tests = ["conformance_test.go::TestConformanceSuite/fonts_encodings/font-metadata-all-variants"]
 
 [[ability]]
 id = "font.tounicode_cmap"
 upstream = "Font::loadTranslateTable() (codespacerange, bfchar, bfrange)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/fonts_encodings/font-tounicode-2byte-bfchar-bfrange",
+  "conformance_test.go::TestConformanceSuite/fonts_encodings/font-tounicode-1byte-with-missing",
+  "security_test.go::TestSecurityCMapBFRangeSpanCap",
+]
 
 [[ability]]
 id = "font.encoding.standard_names"
 upstream = "Predefined /Encoding names (WinAnsiEncoding, MacRomanEncoding, StandardEncoding, ISOLatin1, ISOLatin9)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/fonts_encodings/font-encoding-winansi",
+  "conformance_test.go::TestConformanceSuite/fonts_encodings/font-encoding-macroman",
+  "conformance_test.go::TestConformanceSuite/fonts_encodings/font-encoding-standard",
+]
 
 [[ability]]
 id = "font.encoding.differences"
 upstream = "Encoding dictionaries with /BaseEncoding and /Differences glyph-name overrides"
-status = "planned"
+status = "covered"
 core = true
+tests = ["conformance_test.go::TestConformanceSuite/fonts_encodings/font-encoding-differences-text"]
 
 [[ability]]
 id = "font.decode_text"
 upstream = "Font::decodeText(array $commands, float $fontFactor = 4): string"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/layout_tm/layout-tj-spacing-default",
+  "abilities_test.go::TestFontDirectDecodeAndSetTable",
+]
 
 [[ability]]
 id = "font.decode_content"
 upstream = "Font::decodeContent(string $text): string"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/fonts_encodings/font-tounicode-2byte-bfchar-bfrange",
+  "abilities_test.go::TestFontDirectDecodeAndSetTable",
+]
 
 [[ability]]
 id = "font.translate_char"
 upstream = "Font::translateChar(string $char, bool $useDefault = true) / setTable(array $table)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/fonts_encodings/font-translate-char-mapped",
+  "conformance_test.go::TestConformanceSuite/fonts_encodings/font-translate-char-missing-default",
+  "abilities_test.go::TestFontDirectDecodeAndSetTable",
+]
 
 [[ability]]
 id = "font.string_helpers"
 upstream = "Font::decodeHexadecimal() / decodeOctal() / decodeEntities() / decodeUnicode() / uchr()"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/fonts_encodings/font-helper-decode-octal",
+  "conformance_test.go::TestConformanceSuite/fonts_encodings/font-helper-decode-hex",
+  "conformance_test.go::TestConformanceSuite/fonts_encodings/font-helper-decode-hex-xml-shortcut",
+  "conformance_test.go::TestConformanceSuite/fonts_encodings/font-helper-decode-entities",
+  "conformance_test.go::TestConformanceSuite/fonts_encodings/font-helper-decode-unicode-bom",
+  "conformance_test.go::TestConformanceSuite/fonts_encodings/font-helper-decode-unicode-plain",
+  "conformance_test.go::TestConformanceSuite/fonts_encodings/font-helper-uchr-bmp",
+  "conformance_test.go::TestConformanceSuite/fonts_encodings/font-helper-uchr-inf",
+]
 
 [[ability]]
 id = "font.fallback_on_control_chars"
 upstream = "Alternate-font retry when TJ/Tj output contains NUL or ASCII control bytes"
-status = "planned"
+status = "covered"
 core = false
+tests = ["conformance_test.go::TestConformanceSuite/fonts_encodings/font-fallback-control-chars"]
 
 [[ability]]
 id = "font.calculate_text_width"
 upstream = "Font::calculateTextWidth(string $text, ?array &$missing = null): ?float"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "conformance_test.go::TestConformanceSuite/fonts_encodings/font-calculate-text-width-partial",
+  "conformance_test.go::TestConformanceSuite/fonts_encodings/font-calculate-text-width-none",
+]
 
 [[ability]]
 id = "font.encoding.object"
 upstream = "Encoding::translateChar() / getDetails() / __toString()"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "conformance_test.go::TestConformanceSuite/fonts_encodings/font-encoding-object-differences",
+  "conformance_test.go::TestConformanceSuite/fonts_encodings/font-encoding-object-unknown-base",
+]
 
 [[ability]]
 id = "font.pdf_doc_encoding"
 upstream = "PDFDocEncoding::convertPDFDoc2UTF8(string $content): string"
-status = "planned"
+status = "covered"
 core = true
+tests = ["conformance_test.go::TestConformanceSuite/fonts_encodings/font-pdfdoc-encoding"]
 
 [[ability]]
 id = "object.header"
 upstream = "Header::has() / get() / getElements() / getDetails() / parse()"
-status = "planned"
+status = "covered"
 core = true
+tests = ["conformance_test.go::TestConformanceSuite/xref_objects/element-header-dict"]
 
 [[ability]]
 id = "object.pdf_object"
 upstream = "PDFObject accessors and PDFObject::factory() subtype dispatch"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/document/document-object-by-id-present",
+  "abilities_test.go::TestElementPrimitivesAndFactory",
+]
 
 [[ability]]
 id = "object.element.primitives"
 upstream = "ElementName, ElementNumeric, ElementBoolean, ElementNull, ElementMissing"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/xref_objects/element-name-escaped",
+  "conformance_test.go::TestConformanceSuite/xref_objects/element-numeric-negative-real",
+  "conformance_test.go::TestConformanceSuite/xref_objects/element-boolean-true",
+  "conformance_test.go::TestConformanceSuite/xref_objects/element-boolean-false",
+  "conformance_test.go::TestConformanceSuite/xref_objects/element-null",
+  "abilities_test.go::TestElementPrimitivesAndFactory",
+]
 
 [[ability]]
 id = "object.element.strings"
 upstream = "ElementString and ElementHexa"
-status = "planned"
+status = "diverged"
 core = true
+reason = "Uses a single-pass ISO 32000-1 section 7.3.4.2 literal-string unescaper without sentinel collisions, preserving '\\\\' followed by space as '\\ ' where PHP drops the backslash; hex strings and UTF-16BE decoding match PHP."
+tests = [
+  "conformance_test.go::TestConformanceSuite/xref_objects/element-string-escapes",
+  "conformance_test.go::TestConformanceSuite/xref_objects/element-hexa-ascii",
+  "conformance_test.go::TestConformanceSuite/xref_objects/element-hexa-utf16be-bom",
+  "conformance_test.go::TestConformanceSuite/page_text/page-text-escaped-strings",
+]
 
 [[ability]]
 id = "object.element.date"
 upstream = "ElementDate (ISO 32000-1 D: dates and alternate formats)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/xref_objects/element-date-full-tz",
+  "conformance_test.go::TestConformanceSuite/xref_objects/element-date-utc-z",
+  "conformance_test.go::TestConformanceSuite/xref_objects/element-date-utc-default",
+  "conformance_test.go::TestConformanceSuite/xref_objects/element-date-alternate-mdy",
+  "conformance_test.go::TestConformanceSuite/xref_objects/element-date-invalid",
+]
 
 [[ability]]
 id = "object.element.containers"
 upstream = "ElementArray and ElementStruct"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/xref_objects/element-array-nested",
+  "abilities_test.go::TestElementPrimitivesAndFactory",
+]
 
 [[ability]]
 id = "object.element.xref"
 upstream = "ElementXRef (N G R indirect references)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "conformance_test.go::TestConformanceSuite/xref_objects/element-xref",
+  "abilities_test.go::TestElementPrimitivesAndFactory",
+]

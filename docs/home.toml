@@ -1,0 +1,96 @@
+tagline = "Independent Go implementation of the behaviour of smalot/pdfparser: PDF parsing, text, fonts, and metadata."
+lead = "Stdlib-only Go PDF parser following smalot/pdfparser 2.15.0 with classic xref tables, PDF 1.5 xref and object streams, PNG predictors, five stream filters, ToUnicode CMaps, standard and Differences encodings, Info and XMP metadata, DataTm/TextXY layout queries, bounded default security limits, and a Laravel for Go v0.3.0 adapter."
+install = "go get github.com/bowerbird-si/laravel-go-pdf-parser"
+
+[[feature]]
+title = "Stdlib-only core package"
+text = "The root pdfparser package depends only on the Go standard library with zero third-party modules, safe for concurrent goroutine use."
+
+[[feature]]
+title = "Text and coordinate extraction"
+text = "Extract trimmed document text, per-page text arrays, 6-element DataTm matrices with optional font info, TextXY bounding boxes, Form XObjects, and marked content."
+
+[[feature]]
+title = "Fonts, encodings, and CMaps"
+text = "Decode ToUnicode CMaps, WinAnsi, MacRoman, Standard, ISOLatin1/9, PDFDocEncoding, /Differences glyph overrides, and UTF-16BE strings."
+
+[[feature]]
+title = "XRef tables, streams, and filters"
+text = "Parse incremental /Prev xref tables, PDF 1.5 /Type /XRef streams with PNG predictors, compressed /ObjStm streams, and Flate, LZW, ASCIIHex, ASCII85, and RunLength filters."
+
+[[feature]]
+title = "Bounded security defaults"
+text = "Enforce streaming per-stream (64 MiB) and per-document (256 MiB) decode caps, heap-stacked nesting bounds, cycle/DAG guards, CMap span caps, and XXE-safe XMP parsing."
+
+[[feature]]
+title = "Laravel for Go v0.3.0 adapter"
+text = "The laravelpdfparser subpackage registers shared parser limits in Laravel applications and parses multipart uploads safely with symlink and regular-file checks."
+
+[[example]]
+title = "Extract plain text and metadata"
+text = "Parse PDF bytes with bounded limits and read trimmed document text alongside /Info and XMP metadata."
+lang = "go"
+code = '''
+parser, err := pdfparser.New(
+	pdfparser.WithDecodeMemoryLimit(32 * 1024 * 1024),
+	pdfparser.WithRetainImageContent(false),
+)
+if err != nil {
+	return err
+}
+doc, err := parser.ParseBytes(rawPDF)
+if err != nil {
+	return err
+}
+text, err := doc.Text()
+if err != nil {
+	return err
+}
+details := doc.Details()
+fmt.Println(text, details["Title"], details["Pages"])
+'''
+
+[[example]]
+title = "Query text by page coordinates"
+text = "Filter positioned text matrices along a horizontal row using TextXY."
+lang = "go"
+code = '''
+doc, err := pdfparser.ParseBytes(rawPDF, pdfparser.WithDataTmFontInfo(true))
+if err != nil {
+	return err
+}
+pages, err := doc.Pages()
+if err != nil {
+	return err
+}
+rowY := 720.0
+for _, item := range pages[0].TextXY(nil, &rowY, 0, 2.0) {
+	fmt.Printf("x=%.1f text=%s\n", item.Matrix[4], item.Text)
+}
+'''
+
+[[example]]
+title = "Parse a PDF upload in Laravel for Go"
+text = "Register laravelpdfparser.New and parse multipart uploads inside a route handler."
+lang = "go"
+code = '''
+type uploadForm struct {
+	Document *web.Upload `json:"document"`
+}
+
+router.Post("/extract", func(r *web.Request) *web.Response {
+	form, err := r.Bind[uploadForm]()
+	if err != nil {
+		return web.Text("missing upload").WithStatus(http.StatusBadRequest)
+	}
+	doc, err := laravelpdfparser.From(r).ParseUpload(form.Document)
+	if err != nil {
+		return web.Text("invalid PDF").WithStatus(http.StatusUnprocessableEntity)
+	}
+	text, err := doc.Text()
+	if err != nil {
+		return web.Text("extract failed").WithStatus(http.StatusUnprocessableEntity)
+	}
+	return web.Text(text)
+})
+'''

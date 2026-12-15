@@ -1,6 +1,91 @@
 # Migrating from PHP
 
-This page lists each smalot/pdfparser call and its Go equivalent, for code moving from PHP.
+Map `smalot/pdfparser` v2.15.0 classes, methods, and config keys to idiomatic Go types and review every deliberate behavioural difference.
 
-| PHP | Go |
+## Side-by-side example
+
+PHP (`smalot/pdfparser` 2.15.0):
+
+```php
+<?php
+$config = new \Smalot\PdfParser\Config();
+$config->setRetainImageContent(false);
+$config->setFontSpaceLimit(-80);
+
+$parser = new \Smalot\PdfParser\Parser([], $config);
+$pdf = $parser->parseFile('document.pdf');
+$text = $pdf->getText();
+$details = $pdf->getDetails();
+```
+
+Go (`laravel-go-pdf-parser`):
+
+```go
+parser, err := pdfparser.New(
+	pdfparser.WithRetainImageContent(false),
+	pdfparser.WithFontSpaceLimit(-80),
+)
+if err != nil {
+	return err
+}
+doc, err := parser.ParseFile("document.pdf")
+if err != nil {
+	return err
+}
+text, err := doc.Text()
+if err != nil {
+	return err
+}
+details := doc.Details()
+```
+
+## API mapping
+
+| PHP (`smalot/pdfparser` 2.15.0) | Go (`pdfparser`) |
 | --- | --- |
+| `new Parser($cfg, $config)` | `pdfparser.New(opts ...pdfparser.Option)` |
+| `Parser::parseContent($bytes)` | `parser.ParseBytes(data)` |
+| `Parser::parseFile($path)` | `parser.ParseFile(path)` |
+| `Parser::getConfig()` | `parser.Config()` |
+| `Config::setFontSpaceLimit($n)` | `pdfparser.WithFontSpaceLimit(n)` |
+| `Config::setHorizontalOffset($s)` | `pdfparser.WithHorizontalOffset(s)` |
+| `Config::setRetainImageContent($b)` | `pdfparser.WithRetainImageContent(b)` |
+| `Config::setDecodeMemoryLimit($n)` | `pdfparser.WithDecodeMemoryLimit(n)` |
+| `Config::setMaxNestingDepth($n)` | `pdfparser.WithMaxNestingDepth(n)` |
+| `Config::setDataTmFontInfoHasToBeIncluded($b)` | `pdfparser.WithDataTmFontInfo(b)` |
+| `Config::setIgnoreEncryption($b)` | `pdfparser.WithIgnoreEncryption(b)` |
+| `['ignore_filter_decoding_errors' => $b]` | `pdfparser.WithIgnoreFilterDecodingErrors(b)` |
+| `['ignore_missing_filter_decoders' => $b]` | `pdfparser.WithIgnoreMissingFilterDecoders(b)` |
+| `Document::getText($pageLimit)` | `doc.Text(pageLimit...)` |
+| `Document::getPages()` | `doc.Pages()` |
+| `Document::getDetails()` | `doc.Details()` |
+| `Document::extractXMPMetadata($xml)` | `doc.ExtractXMPMetadata(xml)` |
+| `Document::getObjects()` / `getObjectById($id)` | `doc.Objects()` / `doc.ObjectByID(id)` |
+| `Document::getObjectsByType($type, $sub)` | `doc.ObjectsByType(typ, sub...)` |
+| `Document::getFonts()` / `getFirstFont()` | `doc.Fonts()` / `doc.FirstFont()` |
+| `Document::getTrailer()` | `doc.Trailer()` |
+| `Page::getText()` / `getTextArray()` | `page.Text()` / `page.TextArray()` |
+| `Page::getDataTm()` / `getTextXY(...)` | `page.DataTm()` / `page.TextXY(x, y, xe, ye)` |
+| `Page::getFonts()` / `getXObjects()` | `page.Fonts()` / `page.XObjects()` |
+| `Page::getPageNumber()` / `isFpdf()` | `page.PageNumber()` / `page.IsFPDF()` |
+| `FilterHelper::decodeFilter(...)` | `pdfparser.DecodeFilter(name, data, limit)` |
+| `PDFDocEncoding::convertPDFDoc2UTF8(...)` | `pdfparser.ConvertPDFDocToUTF8(bytes)` |
+
+## Deliberate differences from PHP
+
+These four abilities are marked `diverged` in [`parity.toml`](../parity.toml):
+
+1. **Bounded default `DecodeMemoryLimit` (`config.decode_memory_limit`):**
+   PHP defaults `decodeMemoryLimit` to `0` (unlimited). Go defaults `DecodeMemoryLimit` to **64 MiB** per stream plus `MaxTotalDecodedBytes` of **256 MiB** per document to stop decompression bombs. Pass `pdfparser.WithDecodeMemoryLimit(0)` and `pdfparser.WithMaxTotalDecodedBytes(0)` if you explicitly need unlimited decoding for trusted local files.
+2. **`ASCIIHexDecode` odd final hex digit before `>` (`filter.ascii_hex`):**
+   Per ISO 32000-1 §7.4.2, an odd final hex digit before `>` is padded with a trailing `0` (`414>` decodes to `0x41 0x40`). PHP pads with a leading zero nibble (`0x41 0x04`).
+3. **`ASCII85Decode` standalone `z` shortcut (`filter.ascii85`):**
+   Per ISO 32000-1 §7.4.3, a standalone `z` at group position 0 decodes to four zero bytes (`\x00\x00\x00\x00`). PHP raises an invalid-code error on `z`.
+4. **Single-pass literal string unescaping (`object.element.strings`):**
+   Literal strings `(...)` are unescaped in a single pass per ISO 32000-1 §7.3.4.2 with no sentinel collisions, so `\\` followed by a space produces `\ `. PHP's sequential replacement drops the backslash before a space.
+
+## Migration traps
+
+- **No exceptions:** Every fallible operation returns a typed Go `error` wrapping package sentinel errors (`ErrEmptyPDF`, `ErrMissingPDFHeader`, `ErrEncryptedPDF`, `ErrMissingCatalog`, `ErrLimitExceeded`, and others). Match them with `errors.Is` or `errors.As`.
+- **Typed `TextMatrix`:** `page.DataTm()` returns `[]TextMatrix` with `[6]float64` coordinates rather than mixed string/number PHP arrays.
+- **No mutable global state:** Concurrent parsing across goroutines requires no locking; `Parser` and parsed `Document` values are safe to share.
