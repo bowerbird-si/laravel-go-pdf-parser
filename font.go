@@ -231,22 +231,10 @@ func (f *Font) DecodeContent(raw []byte) string {
 			}
 			if hasDescendants {
 				sb.WriteString(decodeSingleByteTable(chunk, &winAnsiTable))
-			} else if len(chunk) == 1 {
-				// Single-byte unmapped code falls back to raw/WinAnsi character
-				// (matches tounicode_single_byte.pdf: 0x5A -> 'Z').
-				if f.encodingObj != nil {
-					if r, ok := f.encodingObj.TranslateChar(int(chunk[0])); ok {
-						sb.WriteRune(r)
-					} else {
-						sb.WriteByte(chunk[0])
-					}
-				} else if chunk[0] >= 0x20 && chunk[0] <= 0x7E {
-					sb.WriteByte(chunk[0])
-				} else {
-					sb.WriteRune(winAnsiTable[chunk[0]])
-				}
 			} else {
-				sb.WriteByte('?')
+				// Per SPEC §3.7 clarification: DecodeContent uses TranslateChar(chunk, false)
+				// so unmapped codes pass through raw bytes (or WinAnsi for single-byte WinAnsi fonts).
+				sb.WriteString(f.TranslateChar(chunk, false))
 			}
 		}
 		return sb.String()

@@ -538,22 +538,32 @@ func (h *Header) attachDoc(doc *Document) {
 	if h == nil {
 		return
 	}
-	h.doc = doc
-	for _, el := range h.elements {
-		el.attachDoc(doc)
-	}
-}
-
-func (e *Element) attachDoc(doc *Document) {
-	if e == nil {
-		return
-	}
-	e.doc = doc
-	if e.header != nil {
-		e.header.attachDoc(doc)
-	}
-	for _, child := range e.arr {
-		child.attachDoc(doc)
+	hStack := []*Header{h}
+	var eStack []*Element
+	for len(hStack) > 0 || len(eStack) > 0 {
+		for len(hStack) > 0 {
+			cur := hStack[len(hStack)-1]
+			hStack = hStack[:len(hStack)-1]
+			cur.doc = doc
+			for _, el := range cur.elements {
+				if el != nil {
+					eStack = append(eStack, el)
+				}
+			}
+		}
+		for len(eStack) > 0 {
+			cur := eStack[len(eStack)-1]
+			eStack = eStack[:len(eStack)-1]
+			cur.doc = doc
+			if cur.header != nil {
+				hStack = append(hStack, cur.header)
+			}
+			for _, child := range cur.arr {
+				if child != nil {
+					eStack = append(eStack, child)
+				}
+			}
+		}
 	}
 }
 

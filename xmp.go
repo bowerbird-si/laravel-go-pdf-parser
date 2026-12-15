@@ -38,13 +38,14 @@ func parseXMPPacket(raw string, cfg Config) map[string]any {
 	dec.Entity = map[string]string{} // disable custom entity expansion
 
 	type xmpFrame struct {
-		name      string // lowercased "prefix:local" or "" for ignored wrapper
-		ignored   bool
-		isList    bool
-		listItems []any
-		fields    map[string]any
-		text      strings.Builder
-		nsMap     map[string]string // URI -> lowercased prefix
+		name        string // lowercased "prefix:local" or "" for ignored wrapper
+		ignored     bool
+		isList      bool
+		hasChildren bool
+		listItems   []any
+		fields      map[string]any
+		text        strings.Builder
+		nsMap       map[string]string // URI -> lowercased prefix
 	}
 
 	rootFields := make(map[string]any)
@@ -127,6 +128,14 @@ func parseXMPPacket(raw string, cfg Config) map[string]any {
 				}
 			}
 
+			// Mark nearest non-ignored ancestor as a container since it has a child element.
+			for pIdx := len(stack) - 1; pIdx >= 1; pIdx-- {
+				if !stack[pIdx].ignored {
+					stack[pIdx].hasChildren = true
+					break
+				}
+			}
+
 			frame := &xmpFrame{
 				name:    fullName,
 				ignored: ignored,
@@ -185,7 +194,10 @@ func parseXMPPacket(raw string, cfg Config) map[string]any {
 				continue
 			}
 
-			// Determine finalized value for this element.
+			// Determine finalized value for this element per SPEC §3.5:
+			// - Empty or whitespace-only leaf elements (no child elements) are omitted.
+			// - Container elements (with child elements) unwrap 1-element string lists
+			//   or collapse empty collections to "".
 			var val any
 			trimmedText := strings.TrimSpace(top.text.String())
 			switch {
@@ -203,8 +215,11 @@ func parseXMPPacket(raw string, cfg Config) map[string]any {
 				val = top.fields
 			case trimmedText != "":
 				val = trimmedText
-			default:
+			case top.hasChildren:
 				val = ""
+			default:
+				// Empty leaf element: omit.
+				continue
 			}
 
 			// Find nearest non-ignored ancestor (or root frame at stack[0]).
@@ -236,22 +251,5 @@ func parseXMPPacket(raw string, cfg Config) map[string]any {
 		}
 	}
 
-	// Unwrap any top-level empty fields vs populated fields cleanly.
-	// Note: in metadata-xmp-direct-merge-and-empty, <dc:description></dc:description>
-	// was skipped or set to ""? Let's check metadata.json!
-	// Look at metadata.json lines 88-99:
-	// Packet 1 had <dc:title>First</dc:title><dc:description></dc:description>
-	// Expected output had ONLY "Pages": 0, "dc:language": "en", "dc:title": "Second" (NO "dc:description"!).
-	// Why? Wait: look closely at metadata.json line 88 vs 95-98!
-	// In metadata.json line 88: <dc:description></dc:description> was NOT in the expected output!
-	// Because empty string values from empty tags are omitted or filtered in getDetails / XMP merge?
-	// Let's filter empty string values in rootFields if they were empty containers!
-	cleaned := make(map[string]any, len(rootFields))
-	for k, v := range rootFields {
-		if s, ok := v.(string); ok && s == "" {
-			continue
-		}
-		cleaned[k] = v
-	}
-	return cleaned
+	return rootFields
 }

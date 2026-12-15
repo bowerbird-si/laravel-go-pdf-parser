@@ -268,3 +268,23 @@ func TestElementPrimitivesAndFactory(t *testing.T) {
 		}
 	}
 }
+
+func TestXMPEmptyLeafVsEmptyContainerAndToUnicodeFallback(t *testing.T) {
+	doc, err := pdfparser.NewDocument()
+	if err != nil {
+		t.Fatal(err)
+	}
+	xmp := `<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:description></dc:description><dc:subject><rdf:Bag></rdf:Bag></dc:subject><dc:title>Keep</dc:title></rdf:Description></rdf:RDF></x:xmpmeta>`
+	doc.ExtractXMPMetadata(xmp)
+	doc.Init()
+	details := doc.Details()
+	if _, exists := details["dc:description"]; exists {
+		t.Fatalf("empty leaf dc:description should be omitted, got %#v", details["dc:description"])
+	}
+	if subj, exists := details["dc:subject"]; !exists || subj != "" {
+		t.Fatalf("empty container dc:subject should collapse to empty string, got exists=%v val=%#v", exists, subj)
+	}
+	if details["dc:title"] != "Keep" {
+		t.Fatalf("dc:title = %#v, want Keep", details["dc:title"])
+	}
+}
