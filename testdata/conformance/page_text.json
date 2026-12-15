@@ -1,0 +1,317 @@
+{
+    "generated_by": {
+        "format_version": 1,
+        "generator": "conformance/php/generate.php",
+        "php": "8.4.27",
+        "packages": {
+            "smalot/pdfparser": "v2.15.0"
+        }
+    },
+    "group": "page_text",
+    "cases": [
+        {
+            "id": "page-text-simple",
+            "ability": "page.get_text",
+            "op": "page.get_text",
+            "input": {
+                "pdf": "simple_hello.pdf",
+                "page_index": 0
+            },
+            "expected": {
+                "status": "ok",
+                "value": "Hello, PDF world! "
+            },
+            "notes": "Page::getText returns decoded page text with trailing space"
+        },
+        {
+            "id": "page-text-array-simple",
+            "ability": "page.get_text_array",
+            "op": "page.get_text_array",
+            "input": {
+                "pdf": "simple_hello.pdf",
+                "page_index": 0
+            },
+            "expected": {
+                "status": "ok",
+                "value": [
+                    "Hello, PDF world!"
+                ]
+            },
+            "notes": "Page::getTextArray returns decoded text fragments without positional whitespace"
+        },
+        {
+            "id": "page-text-contents-array",
+            "ability": "page.get_text",
+            "op": "page.get_text",
+            "input": {
+                "pdf": "contents_array.pdf",
+                "page_index": 0
+            },
+            "expected": {
+                "status": "ok",
+                "value": "First Part\nSecond Part "
+            },
+            "notes": "Page with /Contents array of multiple streams concatenates all streams"
+        },
+        {
+            "id": "page-text-escaped-strings",
+            "ability": "page.get_text",
+            "op": "page.get_text",
+            "input": {
+                "pdf": "escaped_strings.pdf",
+                "page_index": 0
+            },
+            "expected": {
+                "status": "ok",
+                "value": "Nested (parens) and (escaped)  slash\nOctal ABC\nHello\nUTF\u20ac "
+            },
+            "notes": "Balanced parens, escaped parens, octal, hex strings, and UTF-16BE BOM in content stream"
+        },
+        {
+            "id": "page-details-simple",
+            "ability": "page.get_details",
+            "op": "page.get_details",
+            "input": {
+                "pdf": "simple_hello.pdf",
+                "page_index": 0,
+                "deep": true
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "Contents": {
+                        "Length": "48"
+                    },
+                    "MediaBox": [
+                        0,
+                        0,
+                        612,
+                        792
+                    ],
+                    "Parent": {
+                        "Type": "Pages",
+                        "Count": "1"
+                    },
+                    "Resources": {
+                        "Font": {
+                            "F1": {
+                                "Name": "Helvetica",
+                                "Type": "Type1",
+                                "Encoding": "WinAnsiEncoding",
+                                "Subtype": "Type1",
+                                "BaseFont": "Helvetica"
+                            }
+                        }
+                    },
+                    "Type": "Page"
+                }
+            },
+            "notes": "Page details include MediaBox and resources"
+        },
+        {
+            "id": "page-xobjects-list",
+            "ability": "page.get_xobjects",
+            "op": "page.get_xobjects",
+            "input": {
+                "pdf": "xobject_form.pdf",
+                "page_index": 0
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "1": {
+                        "class": "Image",
+                        "content_len": 4,
+                        "text": ""
+                    },
+                    "Fm1": {
+                        "class": "Form",
+                        "content_len": 49,
+                        "text": "Inside Form XObject "
+                    },
+                    "Im1": {
+                        "class": "Image",
+                        "content_len": 4,
+                        "text": ""
+                    }
+                }
+            },
+            "notes": "Page XObjects list Form and Image objects with exact and numeric-cleaned keys"
+        },
+        {
+            "id": "page-xobject-form-text",
+            "ability": "page.xobject_form",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "xobject_form.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "Main PageInside Form XObject"
+            },
+            "notes": "Form XObject invoked via Do contributes text while Image XObject is skipped"
+        },
+        {
+            "id": "page-xobject-cycle-and-repeat",
+            "ability": "page.xobject_form",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "xobject_cycle_and_repeat.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "PartAPartB"
+            },
+            "notes": "Repeated and mutually cyclic Form XObjects contribute text once per page without infinite recursion"
+        },
+        {
+            "id": "page-marked-actual-text",
+            "ability": "page.marked_content.actual_text",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "marked_actual_text.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "Replacement Text\nAfter"
+            },
+            "notes": "BDC /ActualText replaces underlying text on EMC"
+        },
+        {
+            "id": "page-marked-reversed-chars",
+            "ability": "page.marked_content.reversed_chars",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "marked_reversed_chars.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "Hello\nWorld"
+            },
+            "notes": "BMC /ReversedChars reverses characters before EMC"
+        },
+        {
+            "id": "page-inline-image-skipped",
+            "ability": "page.inline_images",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "inline_image.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "Before Image\nAfter Image"
+            },
+            "notes": "Inline BI/ID/EI image block is skipped while surrounding text commands are extracted"
+        },
+        {
+            "id": "page-data-commands-layout",
+            "ability": "page.extract_raw_and_commands",
+            "op": "page.get_data_commands",
+            "input": {
+                "pdf": "text_layout_positioning.pdf",
+                "page_index": 0
+            },
+            "expected": {
+                "status": "ok",
+                "value": [
+                    {
+                        "t": "",
+                        "o": "q",
+                        "c": ""
+                    },
+                    {
+                        "t": "",
+                        "o": "cm",
+                        "c": "1 0 0 1 10 20"
+                    },
+                    {
+                        "t": "",
+                        "o": "BT",
+                        "c": ""
+                    },
+                    {
+                        "t": "/",
+                        "o": "Tf",
+                        "c": "F1 12"
+                    },
+                    {
+                        "t": "",
+                        "o": "Tm",
+                        "c": "1 0 0 1 50 700"
+                    },
+                    {
+                        "t": "(",
+                        "o": "Tj",
+                        "c": "Alpha"
+                    },
+                    {
+                        "t": "",
+                        "o": "Tm",
+                        "c": "1 0 0 1 250 700"
+                    },
+                    {
+                        "t": "(",
+                        "o": "Tj",
+                        "c": "Beta"
+                    },
+                    {
+                        "t": "",
+                        "o": "TD",
+                        "c": "0 -20"
+                    },
+                    {
+                        "t": "(",
+                        "o": "Tj",
+                        "c": "Gamma"
+                    },
+                    {
+                        "t": "",
+                        "o": "T*",
+                        "c": ""
+                    },
+                    {
+                        "t": "(",
+                        "o": "Tj",
+                        "c": "Delta"
+                    },
+                    {
+                        "t": "",
+                        "o": "ET",
+                        "c": ""
+                    },
+                    {
+                        "t": "",
+                        "o": "Q",
+                        "c": ""
+                    },
+                    {
+                        "t": "",
+                        "o": "BT",
+                        "c": ""
+                    },
+                    {
+                        "t": "/",
+                        "o": "Tf",
+                        "c": "F2 10"
+                    },
+                    {
+                        "t": "",
+                        "o": "Tm",
+                        "c": "1 0 0 1 50 600"
+                    },
+                    {
+                        "t": "(",
+                        "o": "Tj",
+                        "c": "Footer"
+                    },
+                    {
+                        "t": "",
+                        "o": "ET",
+                        "c": ""
+                    }
+                ]
+            },
+            "notes": "getDataCommands retains text positioning, graphics state, font, and showing commands"
+        }
+    ]
+}

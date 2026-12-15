@@ -1,0 +1,398 @@
+{
+    "generated_by": {
+        "format_version": 1,
+        "generator": "conformance/php/generate.php",
+        "php": "8.4.27",
+        "packages": {
+            "smalot/pdfparser": "v2.15.0"
+        }
+    },
+    "group": "fonts_encodings",
+    "cases": [
+        {
+            "id": "font-tounicode-2byte-bfchar-bfrange",
+            "ability": "font.tounicode_cmap",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "tounicode_bfchar_bfrange.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "fi \u20ac ABCD XYZ"
+            },
+            "notes": "2-byte codespacerange with bfchar ligatures, Euro, bfrange offset, and bfrange array"
+        },
+        {
+            "id": "font-tounicode-1byte-with-missing",
+            "ability": "font.tounicode_cmap",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "tounicode_single_byte.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "HiZ"
+            },
+            "notes": "1-byte codespacerange decodes mapped glyphs and emits '?' for unmapped code"
+        },
+        {
+            "id": "font-encoding-winansi",
+            "ability": "font.encoding.standard_names",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "encoding_winansi.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "Caf\u00e9 \u20ac \u201cHi\u201d"
+            },
+            "notes": "Named WinAnsiEncoding decodes Euro, curly quotes, and accented letters"
+        },
+        {
+            "id": "font-encoding-macroman",
+            "ability": "font.encoding.standard_names",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "encoding_macroman.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "Caf\u00e9 \u201cHi\u201d"
+            },
+            "notes": "Named MacRomanEncoding decodes Mac OS Roman high bytes"
+        },
+        {
+            "id": "font-encoding-standard",
+            "ability": "font.encoding.standard_names",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "encoding_standard.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "Standard ASCII 123"
+            },
+            "notes": "Named StandardEncoding decodes basic text"
+        },
+        {
+            "id": "font-encoding-differences-text",
+            "ability": "font.encoding.differences",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "encoding_differences.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "\u00c1\u20ac\ufb01\n\u00d8"
+            },
+            "notes": "Indirect Encoding with /Type /Encoding and plain dictionary without /Type apply BaseEncoding + Differences"
+        },
+        {
+            "id": "font-metadata-all-variants",
+            "ability": "font.metadata",
+            "op": "document.get_fonts_summary",
+            "input": {
+                "pdf": "encoding_differences.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "first_font_name": "CustomDiff1",
+                    "fonts": {
+                        "4_0": {
+                            "name": "CustomDiff1",
+                            "type": "Type1",
+                            "details": {
+                                "Name": "CustomDiff1",
+                                "Type": "Type1",
+                                "Encoding": "WinAnsiEncoding",
+                                "Subtype": "Type1",
+                                "BaseFont": "CustomDiff1"
+                            }
+                        },
+                        "6_0": {
+                            "name": "CustomDiff2",
+                            "type": "TrueType",
+                            "details": {
+                                "Name": "CustomDiff2",
+                                "Type": "TrueType",
+                                "Encoding": "MacRomanEncoding",
+                                "Subtype": "TrueType",
+                                "BaseFont": "CustomDiff2"
+                            }
+                        },
+                        "8_0": {
+                            "name": "InlineEncFont",
+                            "type": "Type1",
+                            "details": {
+                                "Name": "InlineEncFont",
+                                "Type": "Type1",
+                                "Encoding": "WinAnsiEncoding",
+                                "Subtype": "Type1",
+                                "BaseFont": "InlineEncFont"
+                            }
+                        }
+                    }
+                }
+            },
+            "notes": "Font getName, getType, and getDetails across indirect, untyped, and inline Encoding dictionaries"
+        },
+        {
+            "id": "font-fallback-control-chars",
+            "ability": "font.fallback_on_control_chars",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "font_fallback_control.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "O"
+            },
+            "notes": "When active font decodes to control character 0x01, retries other page fonts"
+        },
+        {
+            "id": "font-calculate-text-width-partial",
+            "ability": "font.calculate_text_width",
+            "op": "font.calculate_text_width",
+            "input": {
+                "pdf": "font_widths.pdf",
+                "text": "ABCZ"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "width": 1950,
+                    "missing": [
+                        "Z"
+                    ]
+                }
+            },
+            "notes": "Sums Widths for A/B/C and reports Z in missing list"
+        },
+        {
+            "id": "font-calculate-text-width-none",
+            "ability": "font.calculate_text_width",
+            "op": "font.calculate_text_width",
+            "input": {
+                "pdf": "font_widths.pdf",
+                "text": "XYZ"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "width": null,
+                    "missing": [
+                        "X",
+                        "Y",
+                        "Z"
+                    ]
+                }
+            },
+            "notes": "Returns null width when no character has a width entry"
+        },
+        {
+            "id": "font-translate-char-mapped",
+            "ability": "font.translate_char",
+            "op": "font.translate_char",
+            "input": {
+                "pdf": "tounicode_bfchar_bfrange.pdf",
+                "hex": "0004",
+                "use_default": true
+            },
+            "expected": {
+                "status": "ok",
+                "value": "\u20ac"
+            },
+            "notes": "Translates mapped 2-byte code to Euro"
+        },
+        {
+            "id": "font-translate-char-missing-default",
+            "ability": "font.translate_char",
+            "op": "font.translate_char",
+            "input": {
+                "pdf": "tounicode_bfchar_bfrange.pdf",
+                "hex": "0099",
+                "use_default": true
+            },
+            "expected": {
+                "status": "ok",
+                "value": "?"
+            },
+            "notes": "Returns '?' for unmapped code when use_default is true"
+        },
+        {
+            "id": "font-helper-decode-octal",
+            "ability": "font.string_helpers",
+            "op": "font.static_helper",
+            "input": {
+                "fn": "decodeOctal",
+                "arg": "\\101\\102\\\\\\103\\(x\\)"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "AB\\C(x)"
+            },
+            "notes": "Decodes octal escapes without corrupting double backslash"
+        },
+        {
+            "id": "font-helper-decode-hex",
+            "ability": "font.string_helpers",
+            "op": "font.static_helper",
+            "input": {
+                "fn": "decodeHexadecimal",
+                "arg": "<48 65 6C 6C 6F>",
+                "add_braces": false
+            },
+            "expected": {
+                "status": "ok",
+                "value": "Hello"
+            },
+            "notes": "Decodes whitespace-separated hex chunk"
+        },
+        {
+            "id": "font-helper-decode-hex-xml-shortcut",
+            "ability": "font.string_helpers",
+            "op": "font.static_helper",
+            "input": {
+                "fn": "decodeHexadecimal",
+                "arg": "<?xml version=\"1.0\"?><a/>",
+                "add_braces": false
+            },
+            "expected": {
+                "status": "ok",
+                "value": "<?xml version=\"1.0\"?><a/>"
+            },
+            "notes": "XML content is returned untouched"
+        },
+        {
+            "id": "font-helper-decode-entities",
+            "ability": "font.string_helpers",
+            "op": "font.static_helper",
+            "input": {
+                "fn": "decodeEntities",
+                "arg": "Hello#20World#21"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "Hello World!"
+            },
+            "notes": "Decodes #XX hex byte escapes in PDF names"
+        },
+        {
+            "id": "font-helper-decode-unicode-bom",
+            "ability": "font.string_helpers",
+            "op": "font.static_helper",
+            "input": {
+                "fn": "decodeUnicode",
+                "hex": "feff0048006920ac"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "Hi\u20ac"
+            },
+            "notes": "Decodes UTF-16BE string with FEFF BOM"
+        },
+        {
+            "id": "font-helper-decode-unicode-plain",
+            "ability": "font.string_helpers",
+            "op": "font.static_helper",
+            "input": {
+                "fn": "decodeUnicode",
+                "hex": "48656c6c6f"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "Hello"
+            },
+            "notes": "Leaves non-BOM bytes unchanged"
+        },
+        {
+            "id": "font-helper-uchr-bmp",
+            "ability": "font.string_helpers",
+            "op": "font.static_helper",
+            "input": {
+                "fn": "uchr",
+                "code": 8364
+            },
+            "expected": {
+                "status": "ok",
+                "value": "\u20ac"
+            },
+            "notes": "Converts U+20AC to Euro UTF-8"
+        },
+        {
+            "id": "font-helper-uchr-inf",
+            "ability": "font.string_helpers",
+            "op": "font.static_helper",
+            "input": {
+                "fn": "uchr_inf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "?"
+            },
+            "notes": "Non-finite float returns missing placeholder '?'"
+        },
+        {
+            "id": "font-pdfdoc-encoding",
+            "ability": "font.pdf_doc_encoding",
+            "op": "encoding.pdf_doc_to_utf8",
+            "input": {
+                "hex": "18197f808493a0ade9"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "\u02d8\u02c7\u2022\u2014\ufb01\u20ac\u00e9"
+            },
+            "notes": "Converts PDFDocEncoding bytes (breve, caron, 0x7F empty, bullet, emdash, fi, Euro, 0xAD empty, eacute) to UTF-8"
+        },
+        {
+            "id": "font-encoding-object-differences",
+            "ability": "font.encoding.object",
+            "op": "encoding.object_translate",
+            "input": {
+                "header": "<< /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [65 /Aacute /Euro 128 /fi] >>",
+                "codes": [
+                    65,
+                    66,
+                    67,
+                    128
+                ]
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "details": {
+                        "BaseEncoding": "WinAnsiEncoding",
+                        "Differences": "65,Aacute,Euro,128,fi",
+                        "Type": "Encoding"
+                    },
+                    "translations": {
+                        "65": 193,
+                        "66": 8364,
+                        "67": 67,
+                        "128": 64257
+                    }
+                }
+            },
+            "notes": "Encoding object resolves BaseEncoding plus Differences glyph names to Unicode code points"
+        },
+        {
+            "id": "font-encoding-object-unknown-base",
+            "ability": "font.encoding.object",
+            "op": "encoding.object_translate",
+            "input": {
+                "header": "<< /Type /Encoding /BaseEncoding /NoSuchEncoding >>",
+                "codes": [
+                    65
+                ]
+            },
+            "expected": {
+                "status": "error",
+                "exception": "EncodingNotFoundException",
+                "message": "Missing encoding data for: \"NoSuchEncoding\"."
+            },
+            "notes": "Unknown BaseEncoding throws EncodingNotFoundException"
+        }
+    ]
+}

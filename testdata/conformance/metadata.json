@@ -1,0 +1,120 @@
+{
+    "generated_by": {
+        "format_version": 1,
+        "generator": "conformance/php/generate.php",
+        "php": "8.4.27",
+        "packages": {
+            "smalot/pdfparser": "v2.15.0"
+        }
+    },
+    "group": "metadata",
+    "cases": [
+        {
+            "id": "metadata-simple-info",
+            "ability": "document.get_details",
+            "op": "document.get_details",
+            "input": {
+                "pdf": "simple_hello.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "Author": "Jane Van Placeholder",
+                    "CreationDate": "2026-12-15T12:00:00+00:00",
+                    "ModDate": "2026-12-15T13:30:00+01:00",
+                    "Pages": 1,
+                    "Producer": "SyntheticBuilder 1.0",
+                    "Title": "Hello Document"
+                }
+            },
+            "notes": "Info dictionary fields plus Pages count and ISO 8601 dates"
+        },
+        {
+            "id": "metadata-info-pdfdoc-utf16-and-xmp",
+            "ability": "document.xmp_metadata",
+            "op": "document.get_details",
+            "input": {
+                "pdf": "metadata_info_and_xmp.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "Author": "Jane",
+                    "CreationDate": "2026-12-15T12:30:45+01:00",
+                    "ModDate": "2026-12-15T00:00:00+00:00",
+                    "Pages": 1,
+                    "Title": "Info \u20ac Euro \ufb01 ligature",
+                    "dc:creator": "Jane Van Placeholder",
+                    "dc:format": "application/pdf",
+                    "dc:subject": [
+                        "alpha",
+                        "beta",
+                        "gamma"
+                    ],
+                    "dc:title": "XMP Title Value",
+                    "pdf:producer": "Synthetic XMP Producer",
+                    "xmptpg:maxpagesize": {
+                        "stdim:w": "8.5",
+                        "stdim:h": "11.0",
+                        "stdim:unit": "Inches"
+                    }
+                }
+            },
+            "notes": "Combines PDFDocEncoding Info, UTF-16BE Info, partial/full dates, and XMP Alt/Seq/Bag/nested struct"
+        },
+        {
+            "id": "metadata-xmp-non-pdf-ignored",
+            "ability": "document.xmp_metadata",
+            "op": "document.get_details",
+            "input": {
+                "pdf": "metadata_xmp_non_pdf_ignored.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "Pages": 1,
+                    "dc:format": "application/pdf",
+                    "dc:title": "Kept PDF Metadata"
+                }
+            },
+            "notes": "XMP packet with dc:format != application/pdf is ignored while application/pdf packet is merged"
+        },
+        {
+            "id": "metadata-xmp-direct-merge-and-empty",
+            "ability": "document.xmp_metadata",
+            "op": "document.xmp_direct",
+            "input": {
+                "packets": [
+                    "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>First</dc:title><dc:description></dc:description></rdf:Description></rdf:RDF></x:xmpmeta>",
+                    "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"><rdf:Description xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>Second</dc:title><dc:language>en</dc:language></rdf:Description></rdf:RDF></x:xmpmeta>"
+                ]
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "Pages": 0,
+                    "dc:language": "en",
+                    "dc:title": "Second"
+                }
+            },
+            "notes": "Multiple XMP packets merge in encounter order and empty containers become empty string"
+        },
+        {
+            "id": "metadata-xmp-malformed-xml-ignored",
+            "ability": "document.xmp_metadata",
+            "op": "document.xmp_direct",
+            "input": {
+                "packets": [
+                    "<x:xmpmeta><unclosed>"
+                ]
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "Pages": 0
+                }
+            },
+            "notes": "Malformed XML packet is silently ignored without failing"
+        }
+    ]
+}

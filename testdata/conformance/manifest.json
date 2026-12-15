@@ -1,0 +1,62 @@
+{
+    "format_version": 1,
+    "generated_by": {
+        "format_version": 1,
+        "generator": "conformance/php/generate.php",
+        "php": "8.4.27",
+        "packages": {
+            "smalot/pdfparser": "v2.15.0"
+        }
+    },
+    "pdfs": [
+        "ascii_hex_content.pdf",
+        "contents_array.pdf",
+        "corrupt_flate_stream.pdf",
+        "cyclic_pages.pdf",
+        "decompress_limit_test.pdf",
+        "deep_nested_array.pdf",
+        "encoding_differences.pdf",
+        "encoding_macroman.pdf",
+        "encoding_standard.pdf",
+        "encoding_winansi.pdf",
+        "encrypted_flag.pdf",
+        "escaped_strings.pdf",
+        "flate_chain_ascii85.pdf",
+        "flate_content.pdf",
+        "font_fallback_control.pdf",
+        "font_widths.pdf",
+        "inline_image.pdf",
+        "leading_junk.pdf",
+        "lzw_content.pdf",
+        "marked_actual_text.pdf",
+        "marked_reversed_chars.pdf",
+        "metadata_info_and_xmp.pdf",
+        "metadata_xmp_non_pdf_ignored.pdf",
+        "missing_catalog_error.pdf",
+        "multipage.pdf",
+        "no_catalog_pages_fallback.pdf",
+        "run_length_content.pdf",
+        "simple_hello.pdf",
+        "text_layout_positioning.pdf",
+        "text_spacing_tj.pdf",
+        "tounicode_bfchar_bfrange.pdf",
+        "tounicode_single_byte.pdf",
+        "unsupported_filter_stream.pdf",
+        "xobject_cycle_and_repeat.pdf",
+        "xobject_form.pdf",
+        "xref_incremental.pdf",
+        "xref_stream_plain.pdf",
+        "xref_stream_png_up.pdf"
+    ],
+    "files": {
+        "config_errors.json": 17,
+        "document.json": 20,
+        "filters.json": 31,
+        "fonts_encodings.json": 23,
+        "layout_tm.json": 11,
+        "metadata.json": 5,
+        "page_text.json": 12,
+        "xref_objects.json": 25
+    },
+    "total_cases": 144
+}

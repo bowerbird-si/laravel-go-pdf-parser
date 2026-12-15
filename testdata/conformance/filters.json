@@ -1,0 +1,495 @@
+{
+    "generated_by": {
+        "format_version": 1,
+        "generator": "conformance/php/generate.php",
+        "php": "8.4.27",
+        "packages": {
+            "smalot/pdfparser": "v2.15.0"
+        }
+    },
+    "group": "filters",
+    "cases": [
+        {
+            "id": "filter-available-list",
+            "ability": "filter.unsupported",
+            "op": "filter.available",
+            "input": [],
+            "expected": {
+                "status": "ok",
+                "value": [
+                    "ASCIIHexDecode",
+                    "ASCII85Decode",
+                    "LZWDecode",
+                    "FlateDecode",
+                    "RunLengthDecode"
+                ]
+            },
+            "notes": "Lists the 5 implemented PDF stream filters"
+        },
+        {
+            "id": "filter-flate-valid",
+            "ability": "filter.flate",
+            "op": "filter.decode",
+            "input": {
+                "filter": "FlateDecode",
+                "data_flate_text": "Flate test payload 12345"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "hex": "466c6174652074657374207061796c6f6164203132333435",
+                    "utf8": "Flate test payload 12345"
+                }
+            },
+            "notes": "Decompresses standard zlib FlateDecode stream"
+        },
+        {
+            "id": "filter-flate-empty-error",
+            "ability": "filter.flate",
+            "op": "filter.decode",
+            "input": {
+                "filter": "FlateDecode",
+                "data": ""
+            },
+            "expected": {
+                "status": "error",
+                "exception": "Exception",
+                "message": "decodeFilterFlateDecode: invalid data"
+            },
+            "notes": "Empty FlateDecode input raises error"
+        },
+        {
+            "id": "filter-flate-invalid-error",
+            "ability": "filter.flate",
+            "op": "filter.decode",
+            "input": {
+                "filter": "FlateDecode",
+                "data": "not compressed data"
+            },
+            "expected": {
+                "status": "error",
+                "exception": "Exception",
+                "message": "decodeFilterFlateDecode: invalid data"
+            },
+            "notes": "Uncompressed invalid FlateDecode input raises error"
+        },
+        {
+            "id": "filter-flate-pdf-stream",
+            "ability": "filter.flate",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "flate_content.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "Compressed with FlateDecode"
+            },
+            "notes": "End-to-end FlateDecode page content stream"
+        },
+        {
+            "id": "filter-asciihex-valid",
+            "ability": "filter.ascii_hex",
+            "op": "filter.decode",
+            "input": {
+                "filter": "ASCIIHexDecode",
+                "data": "48 65 6C 6C 6F 20 50 44 46>"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "hex": "48656c6c6f20504446",
+                    "utf8": "Hello PDF"
+                }
+            },
+            "notes": "Whitespace-separated ASCIIHex with EOD marker"
+        },
+        {
+            "id": "filter-asciihex-odd-with-eod",
+            "ability": "filter.ascii_hex",
+            "op": "filter.decode",
+            "input": {
+                "filter": "ASCIIHexDecode",
+                "data": "414>"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "hex": "4104",
+                    "utf8": "A\u0004"
+                }
+            },
+            "notes": "Odd hex digit count before EOD marker (observes PHP padding behaviour)"
+        },
+        {
+            "id": "filter-asciihex-odd-without-eod-error",
+            "ability": "filter.ascii_hex",
+            "op": "filter.decode",
+            "input": {
+                "filter": "ASCIIHexDecode",
+                "data": "414"
+            },
+            "expected": {
+                "status": "error",
+                "exception": "Exception",
+                "message": "decodeFilterASCIIHexDecode: invalid code"
+            },
+            "notes": "Odd hex digit count without EOD raises error"
+        },
+        {
+            "id": "filter-asciihex-invalid-char-error",
+            "ability": "filter.ascii_hex",
+            "op": "filter.decode",
+            "input": {
+                "filter": "ASCIIHexDecode",
+                "data": "41ZZ>"
+            },
+            "expected": {
+                "status": "error",
+                "exception": "Exception",
+                "message": "decodeFilterASCIIHexDecode: invalid code"
+            },
+            "notes": "Non-hexadecimal characters raise error"
+        },
+        {
+            "id": "filter-asciihex-pdf-stream",
+            "ability": "filter.ascii_hex",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "ascii_hex_content.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "ASCIIHex Stream"
+            },
+            "notes": "End-to-end ASCIIHexDecode page content stream"
+        },
+        {
+            "id": "filter-ascii85-basic",
+            "ability": "filter.ascii85",
+            "op": "filter.decode",
+            "input": {
+                "filter": "ASCII85Decode",
+                "data": "87cURD]j7BEbo80~>"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "hex": "48656c6c6f20776f726c6421",
+                    "utf8": "Hello world!"
+                }
+            },
+            "notes": "Decodes standard ASCII85 string with ~> EOD"
+        },
+        {
+            "id": "filter-ascii85-with-prefix",
+            "ability": "filter.ascii85",
+            "op": "filter.decode",
+            "input": {
+                "filter": "ASCII85Decode",
+                "data": "<~87cURD]j7BEbo80~>"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "hex": "48656c6c6f20776f726c6421",
+                    "utf8": "Hello world!"
+                }
+            },
+            "notes": "Strips optional <~ prefix and ~> EOD"
+        },
+        {
+            "id": "filter-ascii85-z-shortcut",
+            "ability": "filter.ascii85",
+            "op": "filter.decode",
+            "input": {
+                "filter": "ASCII85Decode",
+                "data": "z~>"
+            },
+            "expected": {
+                "status": "error",
+                "exception": "Exception",
+                "message": "decodeFilterASCII85Decode: invalid code"
+            },
+            "notes": "Observes PHP handling of 'z' zero-tuple shortcut (ISO 32000-1 section 7.4.3 defines z as four zero bytes)"
+        },
+        {
+            "id": "filter-ascii85-partial-2chars",
+            "ability": "filter.ascii85",
+            "op": "filter.decode",
+            "input": {
+                "filter": "ASCII85Decode",
+                "data": "5l~>"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "hex": "41",
+                    "utf8": "A"
+                }
+            },
+            "notes": "2-character trailing group produces 1 byte"
+        },
+        {
+            "id": "filter-ascii85-partial-3chars",
+            "ability": "filter.ascii85",
+            "op": "filter.decode",
+            "input": {
+                "filter": "ASCII85Decode",
+                "data": "5sb~>"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "hex": "4142",
+                    "utf8": "AB"
+                }
+            },
+            "notes": "3-character trailing group produces 2 bytes"
+        },
+        {
+            "id": "filter-ascii85-partial-4chars",
+            "ability": "filter.ascii85",
+            "op": "filter.decode",
+            "input": {
+                "filter": "ASCII85Decode",
+                "data": "5sdq~>"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "hex": "414243",
+                    "utf8": "ABC"
+                }
+            },
+            "notes": "4-character trailing group produces 3 bytes"
+        },
+        {
+            "id": "filter-ascii85-single-char-error",
+            "ability": "filter.ascii85",
+            "op": "filter.decode",
+            "input": {
+                "filter": "ASCII85Decode",
+                "data": "5~>"
+            },
+            "expected": {
+                "status": "error",
+                "exception": "Exception",
+                "message": "decodeFilterASCII85Decode: invalid code"
+            },
+            "notes": "1-character trailing group is invalid"
+        },
+        {
+            "id": "filter-ascii85-z-mid-group-error",
+            "ability": "filter.ascii85",
+            "op": "filter.decode",
+            "input": {
+                "filter": "ASCII85Decode",
+                "data": "5z~>"
+            },
+            "expected": {
+                "status": "error",
+                "exception": "Exception",
+                "message": "decodeFilterASCII85Decode: invalid code"
+            },
+            "notes": "'z' inside a 5-char group is invalid"
+        },
+        {
+            "id": "filter-lzw-valid",
+            "ability": "filter.lzw",
+            "op": "filter.decode",
+            "input": {
+                "filter": "LZWDecode",
+                "data_lzw_text": "ABABABABAB Hello LZW!"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "hex": "414241424142414241422048656c6c6f204c5a5721",
+                    "utf8": "ABABABABAB Hello LZW!"
+                }
+            },
+            "notes": "Decompresses MSB-first PDF LZW stream"
+        },
+        {
+            "id": "filter-lzw-memory-limit-exceeded",
+            "ability": "filter.lzw",
+            "op": "filter.decode",
+            "input": {
+                "filter": "LZWDecode",
+                "data_lzw_text": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                "decode_memory_limit": 10
+            },
+            "expected": {
+                "status": "error",
+                "exception": "Exception",
+                "message": "decodeFilterLZWDecode: decode memory limit exceeded"
+            },
+            "notes": "LZWDecode enforces decodeMemoryLimit"
+        },
+        {
+            "id": "filter-lzw-pdf-stream",
+            "ability": "filter.lzw",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "lzw_content.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "LZW Decoded Text"
+            },
+            "notes": "End-to-end LZWDecode page content stream"
+        },
+        {
+            "id": "filter-rle-valid",
+            "ability": "filter.run_length",
+            "op": "filter.decode",
+            "input": {
+                "filter": "RunLengthDecode",
+                "data_rle_text": "Hello AAAAA World BBBB!"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "hex": "48656c6c6f20414141414120576f726c64204242424221",
+                    "utf8": "Hello AAAAA World BBBB!"
+                }
+            },
+            "notes": "Decompresses literal runs, repeat runs, and 128 EOD"
+        },
+        {
+            "id": "filter-rle-memory-limit-exceeded",
+            "ability": "filter.run_length",
+            "op": "filter.decode",
+            "input": {
+                "filter": "RunLengthDecode",
+                "data_repeat_hex": "81ff",
+                "repeat": 20,
+                "decode_memory_limit": 100
+            },
+            "expected": {
+                "status": "error",
+                "exception": "Exception",
+                "message": "decodeFilterRunLengthDecode: decode memory limit exceeded"
+            },
+            "notes": "RunLengthDecode enforces decodeMemoryLimit"
+        },
+        {
+            "id": "filter-rle-pdf-stream",
+            "ability": "filter.run_length",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "run_length_content.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "RunLength AAAAA Stream"
+            },
+            "notes": "End-to-end RunLengthDecode page content stream"
+        },
+        {
+            "id": "filter-chain-ascii85-flate-pdf",
+            "ability": "filter.chain",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "flate_chain_ascii85.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "Chained ASCII85 and Flate"
+            },
+            "notes": "Applies chained [/ASCII85Decode /FlateDecode] in declared order"
+        },
+        {
+            "id": "filter-unimplemented-dct",
+            "ability": "filter.unsupported",
+            "op": "filter.decode",
+            "input": {
+                "filter": "DCTDecode",
+                "data": ""
+            },
+            "expected": {
+                "status": "error",
+                "exception": "NotImplementedException",
+                "message": "Decode DCTDecode not implemented yet."
+            },
+            "notes": "DCTDecode raises NotImplementedException"
+        },
+        {
+            "id": "filter-unimplemented-jpx",
+            "ability": "filter.unsupported",
+            "op": "filter.decode",
+            "input": {
+                "filter": "JPXDecode",
+                "data": ""
+            },
+            "expected": {
+                "status": "error",
+                "exception": "NotImplementedException",
+                "message": "Decode JPXDecode not implemented yet."
+            },
+            "notes": "JPXDecode raises NotImplementedException"
+        },
+        {
+            "id": "filter-unimplemented-ccitt",
+            "ability": "filter.unsupported",
+            "op": "filter.decode",
+            "input": {
+                "filter": "CCITTFaxDecode",
+                "data": ""
+            },
+            "expected": {
+                "status": "error",
+                "exception": "NotImplementedException",
+                "message": "Decode CCITTFaxDecode not implemented yet."
+            },
+            "notes": "CCITTFaxDecode raises NotImplementedException"
+        },
+        {
+            "id": "filter-unimplemented-jbig2",
+            "ability": "filter.unsupported",
+            "op": "filter.decode",
+            "input": {
+                "filter": "JBIG2Decode",
+                "data": ""
+            },
+            "expected": {
+                "status": "error",
+                "exception": "NotImplementedException",
+                "message": "Decode JBIG2Decode not implemented yet."
+            },
+            "notes": "JBIG2Decode raises NotImplementedException"
+        },
+        {
+            "id": "filter-unimplemented-crypt",
+            "ability": "filter.unsupported",
+            "op": "filter.decode",
+            "input": {
+                "filter": "Crypt",
+                "data": ""
+            },
+            "expected": {
+                "status": "error",
+                "exception": "NotImplementedException",
+                "message": "Decode Crypt not implemented yet."
+            },
+            "notes": "Crypt raises NotImplementedException"
+        },
+        {
+            "id": "filter-unknown-passthrough",
+            "ability": "filter.unsupported",
+            "op": "filter.decode",
+            "input": {
+                "filter": "CustomUnknownFilter",
+                "data": "unchanged"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "hex": "756e6368616e676564",
+                    "utf8": "unchanged"
+                }
+            },
+            "notes": "Unknown filter name returns input bytes unchanged"
+        }
+    ]
+}

@@ -1,0 +1,467 @@
+{
+    "generated_by": {
+        "format_version": 1,
+        "generator": "conformance/php/generate.php",
+        "php": "8.4.27",
+        "packages": {
+            "smalot/pdfparser": "v2.15.0"
+        }
+    },
+    "group": "document",
+    "cases": [
+        {
+            "id": "document-text-simple-hello",
+            "ability": "document.get_text",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "simple_hello.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "Hello, PDF world!"
+            },
+            "notes": "Single-page plain text extraction"
+        },
+        {
+            "id": "document-text-multipage-all",
+            "ability": "document.get_text",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "multipage.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "Page One Text\n\nPage Three Text"
+            },
+            "notes": "Multi-page extraction joins non-empty trimmed pages with double newline and skips empty pages"
+        },
+        {
+            "id": "document-text-multipage-limit-1",
+            "ability": "document.get_text",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "multipage.pdf",
+                "page_limit": 1
+            },
+            "expected": {
+                "status": "ok",
+                "value": "Page One Text"
+            },
+            "notes": "Positive pageLimit truncates to first page"
+        },
+        {
+            "id": "document-text-multipage-limit-2",
+            "ability": "document.get_text",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "multipage.pdf",
+                "page_limit": 2
+            },
+            "expected": {
+                "status": "ok",
+                "value": "Page One Text"
+            },
+            "notes": "pageLimit=2 includes page 1 and empty page 2"
+        },
+        {
+            "id": "document-text-multipage-limit-0",
+            "ability": "document.get_text",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "multipage.pdf",
+                "page_limit": 0
+            },
+            "expected": {
+                "status": "ok",
+                "value": "Page One Text\n\nPage Three Text"
+            },
+            "notes": "Non-positive pageLimit extracts all pages"
+        },
+        {
+            "id": "document-pages-nested-tree",
+            "ability": "document.get_pages",
+            "op": "document.get_pages_summary",
+            "input": {
+                "pdf": "multipage.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": [
+                    {
+                        "page_number": 0,
+                        "text": "Page One Text ",
+                        "text_array": [
+                            "Page One Text"
+                        ],
+                        "font_keys": [
+                            "F1",
+                            1
+                        ]
+                    },
+                    {
+                        "page_number": 1,
+                        "text": " ",
+                        "text_array": [],
+                        "font_keys": [
+                            "F1",
+                            1
+                        ]
+                    },
+                    {
+                        "page_number": 2,
+                        "text": "Page Three Text ",
+                        "text_array": [
+                            "Page Three Text"
+                        ],
+                        "font_keys": [
+                            "F1",
+                            1
+                        ]
+                    }
+                ]
+            },
+            "notes": "Deep traversal of nested Pages tree with inherited fonts from parent Pages"
+        },
+        {
+            "id": "document-pages-fallback-page-only",
+            "ability": "document.get_pages",
+            "op": "document.get_pages_summary",
+            "input": {
+                "pdf": "no_catalog_pages_fallback.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": [
+                    {
+                        "page_number": 0,
+                        "text": "Fallback Page Only ",
+                        "text_array": [
+                            "Fallback Page Only"
+                        ],
+                        "font_keys": [
+                            "F1",
+                            1
+                        ]
+                    }
+                ]
+            },
+            "notes": "Falls back to /Type /Page objects when Catalog and Pages are absent"
+        },
+        {
+            "id": "document-pages-missing-catalog",
+            "ability": "document.get_pages",
+            "op": "document.get_pages_summary",
+            "input": {
+                "pdf": "missing_catalog_error.pdf"
+            },
+            "expected": {
+                "status": "error",
+                "exception": "MissingCatalogException",
+                "message": "Missing catalog."
+            },
+            "notes": "Throws MissingCatalogException when no Catalog, Pages, or Page exists"
+        },
+        {
+            "id": "document-pages-cyclic-tree",
+            "ability": "document.get_pages",
+            "op": "document.get_pages_summary",
+            "input": {
+                "pdf": "cyclic_pages.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": [
+                    {
+                        "page_number": 0,
+                        "text": "Survived Cycle ",
+                        "text_array": [
+                            "Survived Cycle"
+                        ],
+                        "font_keys": [
+                            "F1",
+                            1
+                        ]
+                    }
+                ]
+            },
+            "notes": "Self-referential Pages /Kids cycle terminates cleanly and returns valid pages"
+        },
+        {
+            "id": "document-objects-summary",
+            "ability": "document.get_objects",
+            "op": "parser.parse_content_summary",
+            "input": {
+                "pdf": "simple_hello.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "object_count": 6,
+                    "object_ids": [
+                        "1_0",
+                        "2_0",
+                        "3_0",
+                        "4_0",
+                        "5_0",
+                        "6_0"
+                    ],
+                    "page_count": 1,
+                    "text": "Hello, PDF world!"
+                }
+            },
+            "notes": "Object list keyed by obj_gen"
+        },
+        {
+            "id": "document-object-by-id-present",
+            "ability": "document.get_object_by_id",
+            "op": "document.get_object_by_id",
+            "input": {
+                "pdf": "simple_hello.pdf",
+                "id": "4_0"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "found": true,
+                    "class": "FontType1",
+                    "details": {
+                        "Name": "Helvetica",
+                        "Type": "Type1",
+                        "Encoding": "WinAnsiEncoding",
+                        "Subtype": "Type1",
+                        "BaseFont": "Helvetica"
+                    },
+                    "content_len": 0,
+                    "content_hex": ""
+                }
+            },
+            "notes": "Lookup existing indirect object by id"
+        },
+        {
+            "id": "document-object-by-id-missing",
+            "ability": "document.get_object_by_id",
+            "op": "document.get_object_by_id",
+            "input": {
+                "pdf": "simple_hello.pdf",
+                "id": "999_0"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "found": false
+                }
+            },
+            "notes": "Lookup missing indirect object returns null"
+        },
+        {
+            "id": "document-objects-by-type-font",
+            "ability": "document.get_objects_by_type",
+            "op": "document.get_objects_by_type",
+            "input": {
+                "pdf": "encoding_differences.pdf",
+                "type": "Font"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "has": true,
+                    "ids": [
+                        "4_0",
+                        "6_0",
+                        "8_0"
+                    ]
+                }
+            },
+            "notes": "Filter objects by /Type"
+        },
+        {
+            "id": "document-objects-by-type-subtype",
+            "ability": "document.get_objects_by_type",
+            "op": "document.get_objects_by_type",
+            "input": {
+                "pdf": "xobject_form.pdf",
+                "type": "XObject",
+                "subtype": "Form"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "has": true,
+                    "ids": [
+                        "6_0"
+                    ]
+                }
+            },
+            "notes": "Filter objects by /Type and /Subtype"
+        },
+        {
+            "id": "document-objects-by-type-absent",
+            "ability": "document.get_objects_by_type",
+            "op": "document.get_objects_by_type",
+            "input": {
+                "pdf": "simple_hello.pdf",
+                "type": "XObject"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "has": false,
+                    "ids": []
+                }
+            },
+            "notes": "Querying absent type returns false and empty list"
+        },
+        {
+            "id": "document-dictionary-index",
+            "ability": "document.get_dictionary",
+            "op": "document.get_dictionary_keys",
+            "input": {
+                "pdf": "xobject_form.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "Catalog": {
+                        "all": [
+                            "1_0"
+                        ],
+                        "subtype": []
+                    },
+                    "Font": {
+                        "all": [
+                            "4_0"
+                        ],
+                        "subtype": {
+                            "Type1": [
+                                "4_0"
+                            ]
+                        }
+                    },
+                    "Page": {
+                        "all": [
+                            "3_0"
+                        ],
+                        "subtype": []
+                    },
+                    "Pages": {
+                        "all": [
+                            "2_0"
+                        ],
+                        "subtype": []
+                    },
+                    "XObject": {
+                        "all": [
+                            "6_0",
+                            "7_0"
+                        ],
+                        "subtype": {
+                            "Form": [
+                                "6_0"
+                            ],
+                            "Image": [
+                                "7_0"
+                            ]
+                        }
+                    }
+                }
+            },
+            "notes": "Two-level type/subtype dictionary index"
+        },
+        {
+            "id": "document-fonts-and-first",
+            "ability": "document.get_fonts",
+            "op": "document.get_fonts_summary",
+            "input": {
+                "pdf": "encoding_differences.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "first_font_name": "CustomDiff1",
+                    "fonts": {
+                        "4_0": {
+                            "name": "CustomDiff1",
+                            "type": "Type1",
+                            "details": {
+                                "Name": "CustomDiff1",
+                                "Type": "Type1",
+                                "Encoding": "WinAnsiEncoding",
+                                "Subtype": "Type1",
+                                "BaseFont": "CustomDiff1"
+                            }
+                        },
+                        "6_0": {
+                            "name": "CustomDiff2",
+                            "type": "TrueType",
+                            "details": {
+                                "Name": "CustomDiff2",
+                                "Type": "TrueType",
+                                "Encoding": "MacRomanEncoding",
+                                "Subtype": "TrueType",
+                                "BaseFont": "CustomDiff2"
+                            }
+                        },
+                        "8_0": {
+                            "name": "InlineEncFont",
+                            "type": "Type1",
+                            "details": {
+                                "Name": "InlineEncFont",
+                                "Type": "Type1",
+                                "Encoding": "WinAnsiEncoding",
+                                "Subtype": "Type1",
+                                "BaseFont": "InlineEncFont"
+                            }
+                        }
+                    }
+                }
+            },
+            "notes": "List all document fonts and first font"
+        },
+        {
+            "id": "document-fonts-empty",
+            "ability": "document.get_fonts",
+            "op": "document.get_fonts_summary",
+            "input": {
+                "pdf": "missing_catalog_error.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "first_font_name": null,
+                    "fonts": []
+                }
+            },
+            "notes": "getFirstFont returns null when document has no fonts"
+        },
+        {
+            "id": "document-trailer-classic",
+            "ability": "document.get_trailer",
+            "op": "document.get_trailer",
+            "input": {
+                "pdf": "simple_hello.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "Size": "7"
+                }
+            },
+            "notes": "Classic trailer exposes Size, Root, Info, and ID"
+        },
+        {
+            "id": "document-trailer-xref-stream",
+            "ability": "document.get_trailer",
+            "op": "document.get_trailer",
+            "input": {
+                "pdf": "xref_stream_png_up.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": {
+                    "Size": "9"
+                }
+            },
+            "notes": "XRef stream dictionary populates trailer fields"
+        }
+    ]
+}

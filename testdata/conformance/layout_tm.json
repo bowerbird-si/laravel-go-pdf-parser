@@ -1,0 +1,357 @@
+{
+    "generated_by": {
+        "format_version": 1,
+        "generator": "conformance/php/generate.php",
+        "php": "8.4.27",
+        "packages": {
+            "smalot/pdfparser": "v2.15.0"
+        }
+    },
+    "group": "layout_tm",
+    "cases": [
+        {
+            "id": "layout-text-positioning",
+            "ability": "page.get_text",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "text_layout_positioning.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "Alpha\tBeta\nGamma\nDelta\nFooter"
+            },
+            "notes": "Positional whitespace inserts tab for wide X gap and newline for Y step"
+        },
+        {
+            "id": "layout-data-tm-default",
+            "ability": "page.get_data_tm",
+            "op": "page.get_data_tm",
+            "input": {
+                "pdf": "text_layout_positioning.pdf",
+                "page_index": 0
+            },
+            "expected": {
+                "status": "ok",
+                "value": [
+                    [
+                        [
+                            1,
+                            0,
+                            0,
+                            1,
+                            60,
+                            720
+                        ],
+                        "Alpha"
+                    ],
+                    [
+                        [
+                            1,
+                            0,
+                            0,
+                            1,
+                            260,
+                            720
+                        ],
+                        "Beta"
+                    ],
+                    [
+                        [
+                            1,
+                            0,
+                            0,
+                            1,
+                            "260",
+                            "700"
+                        ],
+                        "Gamma"
+                    ],
+                    [
+                        [
+                            1,
+                            0,
+                            0,
+                            1,
+                            "260",
+                            "680"
+                        ],
+                        "Delta"
+                    ],
+                    [
+                        [
+                            1,
+                            0,
+                            0,
+                            1,
+                            50,
+                            600
+                        ],
+                        "Footer"
+                    ]
+                ]
+            },
+            "notes": "getDataTm returns 6-element transformation matrix and text for each text-showing operator"
+        },
+        {
+            "id": "layout-data-tm-with-font-info",
+            "ability": "config.data_tm_font_info",
+            "op": "page.get_data_tm",
+            "input": {
+                "pdf": "text_layout_positioning.pdf",
+                "page_index": 0,
+                "config": {
+                    "data_tm_font_info": true
+                }
+            },
+            "expected": {
+                "status": "ok",
+                "value": [
+                    [
+                        [
+                            1,
+                            0,
+                            0,
+                            1,
+                            60,
+                            720
+                        ],
+                        "Alpha",
+                        "F1",
+                        "12"
+                    ],
+                    [
+                        [
+                            1,
+                            0,
+                            0,
+                            1,
+                            260,
+                            720
+                        ],
+                        "Beta",
+                        "F1",
+                        "12"
+                    ],
+                    [
+                        [
+                            1,
+                            0,
+                            0,
+                            1,
+                            "260",
+                            "700"
+                        ],
+                        "Gamma",
+                        "F1",
+                        "12"
+                    ],
+                    [
+                        [
+                            1,
+                            0,
+                            0,
+                            1,
+                            "260",
+                            "680"
+                        ],
+                        "Delta",
+                        "F1",
+                        "12"
+                    ],
+                    [
+                        [
+                            1,
+                            0,
+                            0,
+                            1,
+                            50,
+                            600
+                        ],
+                        "Footer",
+                        "F2",
+                        "10"
+                    ]
+                ]
+            },
+            "notes": "dataTmFontInfoHasToBeIncluded appends font resource id and font size to each Tj/TJ entry"
+        },
+        {
+            "id": "layout-text-xy-by-y",
+            "ability": "page.get_text_xy",
+            "op": "page.get_text_xy",
+            "input": {
+                "pdf": "text_layout_positioning.pdf",
+                "page_index": 0,
+                "x": null,
+                "y": 720,
+                "x_error": 0,
+                "y_error": 1
+            },
+            "expected": {
+                "status": "ok",
+                "value": [
+                    [
+                        [
+                            1,
+                            0,
+                            0,
+                            1,
+                            60,
+                            720
+                        ],
+                        "Alpha"
+                    ],
+                    [
+                        [
+                            1,
+                            0,
+                            0,
+                            1,
+                            260,
+                            720
+                        ],
+                        "Beta"
+                    ]
+                ]
+            },
+            "notes": "getTextXY with x=null filters all text items on the same horizontal row"
+        },
+        {
+            "id": "layout-text-xy-by-x",
+            "ability": "page.get_text_xy",
+            "op": "page.get_text_xy",
+            "input": {
+                "pdf": "text_layout_positioning.pdf",
+                "page_index": 0,
+                "x": 60,
+                "y": null,
+                "x_error": 1,
+                "y_error": 0
+            },
+            "expected": {
+                "status": "ok",
+                "value": [
+                    [
+                        [
+                            1,
+                            0,
+                            0,
+                            1,
+                            60,
+                            720
+                        ],
+                        "Alpha"
+                    ]
+                ]
+            },
+            "notes": "getTextXY with y=null filters all text items in the same vertical column"
+        },
+        {
+            "id": "layout-text-xy-exact-box",
+            "ability": "page.get_text_xy",
+            "op": "page.get_text_xy",
+            "input": {
+                "pdf": "text_layout_positioning.pdf",
+                "page_index": 0,
+                "x": 260,
+                "y": 720,
+                "x_error": 5,
+                "y_error": 5
+            },
+            "expected": {
+                "status": "ok",
+                "value": [
+                    [
+                        [
+                            1,
+                            0,
+                            0,
+                            1,
+                            260,
+                            720
+                        ],
+                        "Beta"
+                    ]
+                ]
+            },
+            "notes": "getTextXY with both x and y filters within bounding box tolerance"
+        },
+        {
+            "id": "layout-text-xy-both-null",
+            "ability": "page.get_text_xy",
+            "op": "page.get_text_xy",
+            "input": {
+                "pdf": "text_layout_positioning.pdf",
+                "page_index": 0,
+                "x": null,
+                "y": null
+            },
+            "expected": {
+                "status": "ok",
+                "value": []
+            },
+            "notes": "getTextXY returns empty array when both x and y are null"
+        },
+        {
+            "id": "layout-tj-spacing-default",
+            "ability": "config.font_space_limit",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "text_spacing_tj.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "HelloW orld Gap"
+            },
+            "notes": "Default fontSpaceLimit=-50 inserts spaces for TJ adjustments strictly less than -50"
+        },
+        {
+            "id": "layout-tj-spacing-limit-neg20",
+            "ability": "config.font_space_limit",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "text_spacing_tj.pdf",
+                "config": {
+                    "font_space_limit": -20
+                }
+            },
+            "expected": {
+                "status": "ok",
+                "value": "Hello W orld Gap"
+            },
+            "notes": "fontSpaceLimit=-20 also splits at -30 adjustment"
+        },
+        {
+            "id": "layout-tj-spacing-limit-neg100",
+            "ability": "config.font_space_limit",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "text_spacing_tj.pdf",
+                "config": {
+                    "font_space_limit": -100
+                }
+            },
+            "expected": {
+                "status": "ok",
+                "value": "HelloWorld Gap"
+            },
+            "notes": "fontSpaceLimit=-100 suppresses split at -60 while keeping -200"
+        },
+        {
+            "id": "layout-tj-spacing-limit-neg250",
+            "ability": "config.font_space_limit",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "text_spacing_tj.pdf",
+                "config": {
+                    "font_space_limit": -250
+                }
+            },
+            "expected": {
+                "status": "ok",
+                "value": "HelloWorldGap"
+            },
+            "notes": "fontSpaceLimit=-250 joins all fragments without space"
+        }
+    ]
+}
