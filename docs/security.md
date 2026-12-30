@@ -58,3 +58,5 @@ The parser accepts up to 150,000 indirect objects and counts 256 MiB of cross-re
 Page discovery counts up to 1,000,000 content references across pages (`WithMaxContentReferences`). Each text call allows 256 MiB of content scans (`WithMaxScanBytes`), 32 MiB for inline image headers and unsuccessful searches (`WithMaxInlineBytes`) and 100,000 form visits (`WithMaxForms`). A complete inline image contributes its payload only to the scan count. The font helpers return a limit error for decoded text over 16 MiB. The document text limit is 16 MiB per call. Page discovery checks up to 10,000 new forms per page and the configured form limit overall. Page order is cached. Later calls have independent extraction counters.
 
 The document allows 20,000 inline and indirect fonts combined (`WithMaxFonts`) and 100,000 XMP nodes across packets (`WithMaxTotalXMPNodes`). Each packet also has its own node limit.
+
+The parser allows the file size plus 16 MiB of filtered stream input per document, including fallback decompression attempts. This allowance is separate from the decoded output cap. Both report the total decoded bytes limit error.

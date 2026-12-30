@@ -11,8 +11,21 @@ import (
 
 // byteBudget tracks cumulative decoded bytes across all streams in a single Parse call.
 type byteBudget struct {
-	limit int64
-	used  int64
+	inputUsed, inputLimit int64
+	xrefs                 map[int]parsedStream
+	limit                 int64
+	used                  int64
+}
+
+func (b *byteBudget) reserveInput(n int) error {
+	if b == nil || b.inputLimit == 0 {
+		return nil
+	}
+	if int64(n) > b.inputLimit-b.inputUsed {
+		return &LimitError{Kind: LimitTotalDecodedBytes, Limit: b.inputLimit, Actual: b.inputUsed + int64(n)}
+	}
+	b.inputUsed += int64(n)
+	return nil
 }
 
 func (b *byteBudget) reserve(n int64) error {
@@ -164,6 +177,9 @@ func decodeFlate(data []byte, streamLimit int64, budget *byteBudget) ([]byte, er
 	}
 
 	// 2. Fallback: raw RFC 1951 DEFLATE stream (no zlib header).
+	if err := budget.reserveInput(len(data)); err != nil {
+		return nil, err
+	}
 	fr := flate.NewReader(bytes.NewReader(data))
 	out, ferr := readBounded(fr, streamLimit, budget)
 	fcerr := fr.Close()
@@ -180,6 +196,9 @@ func decodeFlate(data []byte, streamLimit int64, budget *byteBudget) ([]byte, er
 		start := 2
 		if (data[1]&0x20) != 0 && len(data) > 6 {
 			start = 6
+		}
+		if err := budget.reserveInput(len(data) - start); err != nil {
+			return nil, err
 		}
 		fr2 := flate.NewReader(bytes.NewReader(data[start:]))
 		out2, ferr2 := readBounded(fr2, streamLimit, budget)

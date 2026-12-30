@@ -62,7 +62,7 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 	var work workBudget
 	work.limit = cfg.MaxValues
 	cfg.counter = &work
-	budget := &byteBudget{limit: cfg.MaxTotalDecodedBytes}
+	budget := &byteBudget{limit: cfg.MaxTotalDecodedBytes, inputLimit: int64(len(raw)) + (16 << 20), xrefs: make(map[int]parsedStream)}
 	entries := make(map[string]xrefEntry)
 	visitedOffsets := make(map[int]struct{})
 	var trailer *Header
@@ -75,7 +75,14 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 		off := queue[0]
 		queue = queue[1:]
 
-		if _, seen := visitedOffsets[off]; seen {
+		if off < 0 || off >= len(data) {
+			return nil, fmt.Errorf("%w: xref offset %d out of bounds", ErrInvalidXRef, off)
+		}
+		p := skipWSAndComments(data, off, cfg.PDFWhitespaces)
+		if err := charge(&work.scanned, p-off, 256<<20, LimitXRefScanBytes); err != nil {
+			return nil, err
+		}
+		if _, seen := visitedOffsets[p]; seen {
 			continue
 		}
 		if cfg.MaxXRefSections > 0 && sections >= cfg.MaxXRefSections {
@@ -85,18 +92,9 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 				Actual: int64(sections + 1),
 			}
 		}
-		visitedOffsets[off] = struct{}{}
+		visitedOffsets[p] = struct{}{}
 		sections++
-
-		if off < 0 || off >= len(data) {
-			return nil, fmt.Errorf("%w: xref offset %d out of bounds", ErrInvalidXRef, off)
-		}
-
 		section := make(map[string]xrefEntry)
-		p := skipWSAndComments(data, off, cfg.PDFWhitespaces)
-		if err := charge(&work.scanned, p-off, 256<<20, LimitXRefScanBytes); err != nil {
-			return nil, err
-		}
 		if p < len(data) && hasKeywordAt(data, p, "xref", cfg.PDFWhitespaces) {
 			secTrailer, prevOffsets, err := parseClassicXRefSection(data, p, cfg, section, &totalXRefEntries)
 			if err != nil {
@@ -106,29 +104,35 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 				trailer = extractTrailerFields(secTrailer)
 			}
 			if hybrid, ok := secTrailer.GetRaw("XRefStm").Int(); ok && hybrid >= 0 && hybrid < len(data) && len(prevOffsets) > 0 {
-				supplement := make(map[string]xrefEntry)
-				if _, _, err := parseXRefStreamSection(data, hybrid, cfg, budget, supplement, &totalXRefEntries); err != nil {
+				prevOffsets = prevOffsets[1:]
+				start := skipWSAndComments(data, hybrid, cfg.PDFWhitespaces)
+				if err := charge(&work.scanned, start-hybrid, 256<<20, LimitXRefScanBytes); err != nil {
 					return nil, err
 				}
-				active := map[int]bool{}
-				for _, e := range section {
-					if e.offset > 0 || e.compressed {
-						active[e.objNum] = true
+				if _, seen := visitedOffsets[start]; !seen {
+					visitedOffsets[start] = struct{}{}
+					supplement := make(map[string]xrefEntry)
+					if _, _, err := parseXRefStreamSection(data, start, cfg, budget, supplement, &totalXRefEntries, true); err != nil {
+						return nil, err
+					}
+					active := map[int]bool{}
+					for _, e := range section {
+						if e.offset > 0 || e.compressed {
+							active[e.objNum] = true
+						}
+					}
+					for id, e := range supplement {
+						if active[e.objNum] {
+							continue
+						}
+						delete(section, fmt.Sprintf("%d_0", e.objNum))
+						section[id] = e
 					}
 				}
-				for id, e := range supplement {
-					if active[e.objNum] {
-						continue
-					}
-					delete(section, fmt.Sprintf("%d_0", e.objNum))
-					section[id] = e
-				}
-				prevOffsets = prevOffsets[1:]
-				visitedOffsets[hybrid] = struct{}{}
 			}
 			queue = append(queue, prevOffsets...)
 		} else {
-			secTrailer, prevOffsets, err := parseXRefStreamSection(data, p, cfg, budget, section, &totalXRefEntries)
+			secTrailer, prevOffsets, err := parseXRefStreamSection(data, p, cfg, budget, section, &totalXRefEntries, false)
 			if err != nil {
 				return nil, err
 			}
@@ -170,6 +174,13 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 			}
 			compressedByStm[e.stmObjNum][e.objNum] = e.stmIndex
 		} else if e.offset > 0 {
+			if e.offset < len(data) {
+				start := skipWSAndComments(data, e.offset, cfg.PDFWhitespaces)
+				if err := charge(&work.scanned, start-e.offset, 256<<20, LimitXRefScanBytes); err != nil {
+					return nil, err
+				}
+				e.offset = start
+			}
 			uncompressed = append(uncompressed, e)
 		}
 	}
@@ -489,7 +500,7 @@ func parseClassicXRefSection(data []byte, pos int, cfg Config, entries map[strin
 	return trailerHdr, prevOffsets, nil
 }
 
-func parseXRefStreamSection(data []byte, pos int, cfg Config, budget *byteBudget, entries map[string]xrefEntry, totalEntries *int) (*Header, []int, error) {
+func parseXRefStreamSection(data []byte, pos int, cfg Config, budget *byteBudget, entries map[string]xrefEntry, totalEntries *int, supplement bool) (*Header, []int, error) {
 	hdr, stream, err := parseIndirectObjectAt(data, pos, len(data), cfg, budget, nil, 0)
 	if limit := cfg.counter.err(); limit != nil {
 		return nil, nil, limit
@@ -501,6 +512,10 @@ func parseXRefStreamSection(data []byte, pos int, cfg Config, budget *byteBudget
 		return nil, nil, fmt.Errorf("%w: object at startxref is not /Type /XRef", ErrInvalidXRef)
 	}
 
+	if supplement && len(stream.remaining) > 0 && (stream.remaining[0] == "FlateDecode" || stream.remaining[0] == "Fl") {
+		// Leave the classic entries intact when the supplemental data cannot be inflated.
+		return hdr, nil, nil
+	}
 	decoded := stream.data
 	wArr := hdr.GetRaw("W").Array()
 	if len(wArr) != 3 {
@@ -720,7 +735,19 @@ func parseIndirectObjectAt(all []byte, offset, end int, cfg Config, budget *byte
 			return nil, parsedStream{}, err
 		}
 	}
+	// A cross-reference stream may also be listed as an ordinary indirect object.
+	if cached, ok := budget.xrefs[p]; ok {
+		return hdr, cached, nil
+	}
+	if hdr.Has("Filter") {
+		if err := budget.reserveInput(len(rawStream)); err != nil {
+			return nil, parsedStream{}, err
+		}
+	}
 	stream, err := decodeStreamFilters(all, hdr, rawStream, cfg, budget, offsetByID, depth)
+	if offsetByID == nil && err == nil {
+		budget.xrefs[p] = stream
+	}
 	return hdr, stream, err
 }
 

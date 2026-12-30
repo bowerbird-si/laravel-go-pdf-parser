@@ -221,3 +221,16 @@ func TestBaseEncodingTables(t *testing.T) {
 		t.Fatal("unexpected translation")
 	}
 }
+
+func TestStreamInputAccounting(t *testing.T) {
+	b := byteBudget{inputLimit: 12}
+	if err := b.reserveInput(7); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.reserveInput(5); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.reserveInput(1); !errors.Is(err, ErrLimitExceeded) {
+		t.Fatal(err)
+	}
+}

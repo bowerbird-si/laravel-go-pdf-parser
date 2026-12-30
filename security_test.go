@@ -910,3 +910,42 @@ func TestSharedCompressedContent(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestHybridRevisions(t *testing.T) {
+	for _, shared := range []bool{true, false} {
+		base := buildMinimalTestPDF(map[int]string{
+			1: "<< /Type /Catalog /Pages 2 0 R >>", 2: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+			3: "<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>",
+		}, map[string]string{"Root": "1 0 R"})
+		prev := bytes.Index(base, []byte("xref\n"))
+		buf := bytes.NewBuffer(base)
+		var offset, id int
+		for rev := 0; rev < 3; rev++ {
+			if !shared || rev == 0 {
+				id = 5 + rev
+				content := buf.Len()
+				fmt.Fprintf(buf, "4 0 obj\n%s\nendobj\n    ", makeStreamObj("", []byte(fmt.Sprintf("BT (%d) Tj ET", rev))))
+				offset = buf.Len()
+				fmt.Fprintf(buf, "%d 0 obj\n<< /Type /XRef /Size %d /W [1 4 2] /Index [4 1] /Filter /ASCIIHexDecode /Length 15 >>\nstream\n01%08x0000>\nendstream\nendobj\n", id, id+1, content)
+			}
+			target := offset
+			if shared {
+				target -= rev + 1
+			}
+			next := buf.Len()
+			fmt.Fprintf(buf, "xref\n%d 1\n%010d 00000 n \ntrailer\n<< /Root 1 0 R /Size %d /XRefStm %d /Prev %d >>\nstartxref\n%d\n%%%%EOF\n", id, offset, id+1, target, prev, next)
+			prev = next
+		}
+		want, n := "2", 3
+		if shared {
+			want, n = "0", 1
+		}
+		doc, err := pdfparser.ParseBytes(buf.Bytes(), pdfparser.WithMaxTotalDecodedBytes(int64(7*n+len("BT (0) Tj ET"))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := doc.Text(); err != nil || got != want {
+			t.Fatalf("shared %t got %q want %q (%v)", shared, got, want, err)
+		}
+	}
+}
