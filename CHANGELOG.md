@@ -10,7 +10,7 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ### Added
 
-- Configurable document limits default to 1,000,000 values, 200,000 objects, 20,000 fonts and 100,000 XMP nodes.
+- Configurable document limits default to 700,000 values, 150,000 objects, 14,000,000 content tokens per extraction, 20,000 fonts and 100,000 XMP nodes.
 
 - Independent stdlib-only Go PDF parser (`pdfparser`) following `smalot/pdfparser` v2.15.0 across all 71 abilities (66 covered, 5 documented divergences) verified against 144 PHP-generated conformance fixtures.
 - Classic cross-reference tables with incremental `/Prev` chains, PDF 1.5 `/Type /XRef` streams with PNG predictors (10–14), compressed `/Type /ObjStm` object streams, and CRLF/leading-junk recovery.

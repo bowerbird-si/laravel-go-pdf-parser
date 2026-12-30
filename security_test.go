@@ -873,3 +873,40 @@ func TestSharedStreamFilters(t *testing.T) {
 		t.Fatal(b)
 	}
 }
+
+func TestFontResourceTypes(t *testing.T) {
+	for typ, want := range map[string]string{"": "AA", "/Type /Font": "ZZ"} {
+		pdf := buildMinimalTestPDF(map[int]string{
+			1: "<< /Type /Catalog /Pages 2 0 R >>",
+			2: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+			3: "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 4 0 R /F2 4 0 R >> >> /Contents 5 0 R >>",
+			4: "<< " + typ + " /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>",
+			5: makeStreamObj("", []byte("BT /F1 12 Tf (A) Tj /F2 12 Tf (A) Tj ET")),
+			6: makeStreamObj("", []byte("1 begincodespacerange\n<00> <FF>\nendcodespacerange\n1 beginbfchar\n<41> <005A>\nendbfchar")),
+		}, map[string]string{"Root": "1 0 R"})
+		doc, err := pdfparser.ParseBytes(pdf, pdfparser.WithMaxFonts(1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := doc.Text(); err != nil || got != want {
+			t.Fatalf("%q got %q, want %q (%v)", typ, got, want, err)
+		}
+	}
+}
+
+func TestSharedCompressedContent(t *testing.T) {
+	raw := []byte("BT (sample) Tj ET")
+	page := "<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>"
+	pdf := buildMinimalTestPDF(map[int]string{
+		1: "<< /Type /Catalog /Pages 2 0 R >>",
+		2: "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+		3: page, 4: page, 5: makeStreamObj("/Filter /FlateDecode", compressZlib(raw)),
+	}, map[string]string{"Root": "1 0 R"})
+	doc, err := pdfparser.ParseBytes(pdf, pdfparser.WithMaxTotalDecodedBytes(int64(len(raw))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := doc.Text(); err != nil || got != "sample\n\nsample" {
+		t.Fatal(got, err)
+	}
+}

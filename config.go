@@ -38,7 +38,7 @@ const (
 	DefaultMaxXRefEntries = 1_000_000
 
 	// DefaultMaxObjects caps the total number of indirect objects extracted (including from ObjStm).
-	DefaultMaxObjects = 200_000
+	DefaultMaxObjects = 150_000
 
 	// DefaultMaxXRefSections caps the number of /Prev cross-reference sections followed.
 	DefaultMaxXRefSections = 1024
@@ -197,7 +197,7 @@ func DefaultConfig() Config {
 		MaxScanBytes:                268_435_456,
 		MaxInlineBytes:              33_554_432,
 		MaxForms:                    100_000,
-		MaxTotalTokens:              20_000_000,
+		MaxTotalTokens:              14_000_000,
 		MaxPages:                    DefaultMaxPages,
 		MaxBFRangeSpan:              DefaultMaxBFRangeSpan,
 		MaxCMapEntries:              DefaultMaxCMapEntries,
@@ -379,7 +379,7 @@ func (c Config) withDefaults() Config {
 		c.MaxForms = 100_000
 	}
 	if c.MaxTotalTokens == 0 {
-		c.MaxTotalTokens = 20_000_000
+		c.MaxTotalTokens = 14_000_000
 	}
 	if c.MaxPages == 0 {
 		c.MaxPages = DefaultMaxPages
@@ -536,7 +536,7 @@ func WithMaxXRefEntries(limit int) Option {
 	})
 }
 
-// WithMaxObjects sets the maximum number of indirect objects extracted from a PDF (default 200,000).
+// WithMaxObjects sets the maximum number of indirect objects extracted from a PDF (default 150,000).
 func WithMaxObjects(limit int) Option {
 	return optionFunc(func(c *Config) error {
 		c.MaxObjects = limit
@@ -598,7 +598,7 @@ func WithMaxPages(limit int) Option {
 	return optionFunc(func(c *Config) error { c.MaxPages = limit; return nil })
 }
 
-// WithMaxValues sets the MaxValues allowance (default 1,000,000).
+// WithMaxValues sets the MaxValues allowance (default 700,000).
 func WithMaxValues(limit int) Option {
 	return optionFunc(func(c *Config) error { c.MaxValues = limit; return nil })
 }
@@ -608,7 +608,7 @@ func WithMaxPageTokens(limit int) Option {
 	return optionFunc(func(c *Config) error { c.MaxPageTokens = limit; return nil })
 }
 
-// WithMaxTotalTokens sets the MaxTotalTokens allowance.
+// WithMaxTotalTokens sets the MaxTotalTokens allowance (default 14,000,000).
 func WithMaxTotalTokens(limit int) Option {
 	return optionFunc(func(c *Config) error { c.MaxTotalTokens = limit; return nil })
 }

@@ -249,12 +249,7 @@ func collectFontsFromHeader(hdr *Header, doc *Document) (map[string]*Font, []*Fo
 		var f *Font
 		switch v := fontDict.Get(key).(type) {
 		case *Object:
-			if v.font != nil {
-				f = v.font
-			} else {
-				f = newFontFromObject(v)
-				f.doc = doc
-			}
+			f = v.font
 		case *Header:
 			if doc != nil && doc.inline[v] != nil {
 				f = doc.inline[v]

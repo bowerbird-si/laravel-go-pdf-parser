@@ -114,7 +114,7 @@ Use `pdfparser.New(...)` with functional options (`WithDecodeMemoryLimit`, `With
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-67 tests · 144 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
+69 tests · 144 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
