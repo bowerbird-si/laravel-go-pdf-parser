@@ -60,12 +60,15 @@ type Element struct {
 	raw      *[]byte // original unescaped bytes for string/hexa
 	num      float64
 	intVal   int64
-	date     *time.Time
-	arr      []*Element
-	header   *Header
-	refObj   int
-	refGen   int
 	doc      *Document
+	*elementExtra
+}
+type elementExtra struct {
+	date   *time.Time
+	arr    []*Element
+	header *Header
+	refObj int
+	refGen int
 }
 
 var missingElement = &Element{kind: ElementKindMissing}
@@ -572,10 +575,10 @@ func (h *Header) attachDoc(doc *Document) {
 			cur := eStack[len(eStack)-1]
 			eStack = eStack[:len(eStack)-1]
 			cur.doc = doc
-			if cur.header != nil {
+			if cur.Header() != nil {
 				hStack = append(hStack, cur.header)
 			}
-			for _, child := range cur.arr {
+			for _, child := range cur.Array() {
 				if child != nil && child.kind != ElementKindNumeric {
 					eStack = append(eStack, child)
 				}
@@ -831,7 +834,7 @@ func parseXRefRef(data []byte, pos int, doc *Document, ws string) (*Element, int
 	if p < len(data) && !isWSByte(data[p], ws) && !isPDFDelimiter(data[p]) {
 		return nil, pos, false
 	}
-	return &Element{kind: ElementKindXRef, refObj: objNum, refGen: genNum, doc: doc}, p, true
+	return &Element{kind: ElementKindXRef, elementExtra: &elementExtra{refObj: objNum, refGen: genNum}, doc: doc}, p, true
 }
 
 // ParseElementString parses a PDF literal string (...) at offset.
@@ -953,7 +956,7 @@ func parseLiteralString(data []byte, pos int, doc *Document, ws string) (*Elemen
 	return &Element{
 		kind: ElementKindString,
 		str:  str,
-		raw:  &decoded,
+		raw:  distinctRaw(decoded, str),
 		doc:  doc,
 	}, next, true
 }
@@ -1014,7 +1017,7 @@ func parseHexaString(data []byte, pos int, doc *Document, ws string) (*Element, 
 	return &Element{
 		kind: ElementKindString,
 		str:  str,
-		raw:  &raw,
+		raw:  distinctRaw(raw, str),
 		doc:  doc,
 	}, next, true
 }
@@ -1087,10 +1090,10 @@ func parseDateElement(data []byte, pos int, doc *Document, ws string) (*Element,
 		return nil, pos, false
 	}
 	return &Element{
-		kind: ElementKindDate,
-		date: &t,
-		str:  formatISODate(t),
-		doc:  doc,
+		kind:         ElementKindDate,
+		elementExtra: &elementExtra{date: &t},
+		str:          formatISODate(t),
+		doc:          doc,
 	}, next, true
 }
 
@@ -1473,9 +1476,9 @@ func parseValueIterative(data []byte, pos int, doc *Document, ws string, maxDept
 				stack = stack[:len(stack)-1]
 				var closed *Element
 				if top.kind == frameArray {
-					closed = &Element{kind: ElementKindArray, arr: top.arr, doc: doc}
+					closed = &Element{kind: ElementKindArray, elementExtra: &elementExtra{arr: top.arr}, doc: doc}
 				} else {
-					closed = &Element{kind: ElementKindStruct, header: top.header, doc: doc}
+					closed = &Element{kind: ElementKindStruct, elementExtra: &elementExtra{header: top.header}, doc: doc}
 				}
 				if root, done := attach(closed); done {
 					return root, pos, true
@@ -1491,7 +1494,7 @@ func parseValueIterative(data []byte, pos int, doc *Document, ws string, maxDept
 			top := &stack[len(stack)-1]
 			if top.kind == frameArray && data[pos] == ']' {
 				pos++
-				closed := &Element{kind: ElementKindArray, arr: top.arr, doc: doc}
+				closed := &Element{kind: ElementKindArray, elementExtra: &elementExtra{arr: top.arr}, doc: doc}
 				stack = stack[:len(stack)-1]
 				if root, done := attach(closed); done {
 					return root, pos, true
@@ -1500,7 +1503,7 @@ func parseValueIterative(data []byte, pos int, doc *Document, ws string, maxDept
 			}
 			if top.kind == frameDict && pos+1 < len(data) && data[pos] == '>' && data[pos+1] == '>' {
 				pos += 2
-				closed := &Element{kind: ElementKindStruct, header: top.header, doc: doc}
+				closed := &Element{kind: ElementKindStruct, elementExtra: &elementExtra{header: top.header}, doc: doc}
 				stack = stack[:len(stack)-1]
 				if root, done := attach(closed); done {
 					return root, pos, true
@@ -1533,7 +1536,7 @@ func parseValueIterative(data []byte, pos int, doc *Document, ws string, maxDept
 		if b == '[' {
 			if maxDepth > 0 && len(stack) >= maxDepth {
 				pos = skipBalancedContainer(data, pos, ws)
-				empty := &Element{kind: ElementKindArray, arr: []*Element{}, doc: doc}
+				empty := &Element{kind: ElementKindArray, elementExtra: &elementExtra{arr: []*Element{}}, doc: doc}
 				if root, done := attach(empty); done {
 					return root, pos, true
 				}
@@ -1546,7 +1549,7 @@ func parseValueIterative(data []byte, pos int, doc *Document, ws string, maxDept
 		if b == '<' && pos+1 < len(data) && data[pos+1] == '<' {
 			if maxDepth > 0 && len(stack) >= maxDepth {
 				pos = skipBalancedContainer(data, pos, ws)
-				empty := &Element{kind: ElementKindStruct, header: NewHeader(doc), doc: doc}
+				empty := &Element{kind: ElementKindStruct, elementExtra: &elementExtra{header: NewHeader(doc)}, doc: doc}
 				if root, done := attach(empty); done {
 					return root, pos, true
 				}
@@ -1629,4 +1632,11 @@ func hasKeywordAt(data []byte, pos int, kw string, ws string) bool {
 	}
 	end := pos + len(kw)
 	return end == len(data) || isWSByte(data[end], ws) || isPDFDelimiter(data[end])
+}
+
+func distinctRaw(raw []byte, text string) *[]byte {
+	if string(raw) == text {
+		return nil
+	}
+	return &raw
 }

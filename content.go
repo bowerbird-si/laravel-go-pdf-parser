@@ -97,7 +97,16 @@ func tokenize(stream []byte, keepAll bool, counter *workBudget) ([]Command, erro
 	if counter.limit == 0 {
 		counter.limit = 1_000_000
 	}
-	if err := charge(&counter.scanned, len(stream), 256<<20, LimitValues); err != nil {
+	if counter.scanLimit == 0 {
+		counter.scanLimit = 256 << 20
+	}
+	if counter.inlineLimit == 0 {
+		counter.inlineLimit = 32 << 20
+	}
+	if counter.formLimit == 0 {
+		counter.formLimit = 100_000
+	}
+	if err := charge(&counter.scanned, len(stream), counter.scanLimit, LimitScanBytes); err != nil {
 		return nil, err
 	}
 	if len(stream) == 0 || isBinaryContentStream(stream) {
@@ -197,7 +206,7 @@ scanCommands:
 			if word == "BI" {
 				var read int
 				afterEI, ok := skipInlineImage(stream, pos, ws, &read)
-				if err := charge(&counter.text, read, 32<<20, LimitValues); err != nil {
+				if err := charge(&counter.text, read, counter.inlineLimit, LimitInlineBytes); err != nil {
 					return nil, err
 				}
 				if ok {
@@ -372,7 +381,11 @@ func skipInlineImage(stream []byte, pos int, ws string, read *int) (end int, ok 
 	full := stream
 	stream = stream[:maxDictEnd]
 	n = maxDictEnd
-	defer func() { *read = max(p, end) - pos }()
+	defer func() {
+		if *read == 0 {
+			*read = max(p, end) - pos
+		}
+	}()
 	hasW := false
 	hasH := false
 	foundID := false
@@ -455,6 +468,7 @@ func skipInlineImage(stream []byte, pos int, ws string, read *int) (end int, ok 
 		}
 	}
 
+	headerBytes := p - pos
 	// Scan for standalone EI token preceded by whitespace and followed by whitespace/delimiter/EOF.
 	for p+2 <= n {
 		idx := bytes.Index(stream[p:], []byte("EI"))
@@ -466,6 +480,7 @@ func skipInlineImage(stream []byte, pos int, ws string, read *int) (end int, ok 
 		after := abs + 2
 		afterOK := after >= n || isWSByte(stream[after], ws) || isPDFDelimiter(stream[after])
 		if beforeOK && afterOK {
+			*read = headerBytes
 			return after, true
 		}
 		p = abs + 2
@@ -528,8 +543,8 @@ func buildCommand(op string, ops []csToken) Command {
 				at := tok.dictHdr.GetRaw("ActualText")
 				switch at.Kind() {
 				case ElementKindString, ElementKindHexa:
-					if at.raw != nil && len(*at.raw) > 0 {
-						cmd.actualText = at.RawBytes()
+					if raw := at.RawBytes(); len(raw) > 0 {
+						cmd.actualText = raw
 						cmd.actualTextKind = "("
 						cmd.hasActualText = true
 					}
@@ -776,6 +791,10 @@ func extractCommands(commands []Command, resourceObj *Object, page *Page, withWh
 				if alt == nil || alt == currentFont {
 					continue
 				}
+				if err := charge(&x.tokens.values, 1, x.tokens.cap(), LimitValues); err != nil {
+					x.failure = err
+					return ""
+				}
 				try := alt.decodeText(ops, math.Abs(factorX), x)
 				if !containsControlChars(try) {
 					return try
@@ -953,7 +972,7 @@ func extractCommands(commands []Command, resourceObj *Object, page *Page, withWh
 				}
 				visited[xobj.id] = struct{}{}
 			}
-			if err := charge(&x.tokens.forms, 1, 100_000, LimitForms); err != nil {
+			if err := charge(&x.tokens.forms, 1, x.tokens.formLimit, LimitForms); err != nil {
 				x.failure = err
 				return nil
 			}

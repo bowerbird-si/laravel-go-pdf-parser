@@ -756,3 +756,42 @@ func TestDocumentTextOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestPageWorkOptions(t *testing.T) {
+	build := func(data string) []byte {
+		return buildMinimalTestPDF(map[int]string{
+			1: "<< /Type /Catalog /Pages 2 0 R >>", 2: "<< /Type /Pages /Kids [3 0 R 3 0 R] /Count 2 >>",
+			3: "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 6 0 R /F2 7 0 R >> /XObject << /X 8 0 R >> >> /Contents 4 0 R >>",
+			4: "[5 0 R]", 5: makeStreamObj("", []byte(data)), 6: "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>", 7: "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>", 8: makeStreamObj("/Type /XObject /Subtype /Form", []byte("BT (A) Tj ET")),
+		}, map[string]string{"Root": "1 0 R"})
+	}
+	for _, tc := range []struct {
+		data string
+		opt  pdfparser.Option
+		kind pdfparser.LimitKind
+	}{
+		{"BT ET", pdfparser.WithMaxContentReferences(1), pdfparser.LimitContentReferences},
+		{"BT ET", pdfparser.WithMaxScanBytes(6), pdfparser.LimitScanBytes},
+		{"BI /W 1 /H 1 ID x EI", pdfparser.WithMaxInlineBytes(15), pdfparser.LimitInlineBytes},
+		{"/X Do", pdfparser.WithMaxForms(1), pdfparser.LimitForms},
+		{"BT /F1 10 Tf (\\001) Tj ET", pdfparser.WithMaxPageTokens(7), pdfparser.LimitValues},
+	} {
+		d, e := pdfparser.ParseBytes(build(tc.data), tc.opt)
+		if e == nil {
+			_, e = d.Text()
+		}
+		var limit *pdfparser.LimitError
+		if !errors.As(e, &limit) || limit.Kind != tc.kind {
+			t.Errorf("%s: %v", tc.kind, e)
+		}
+	}
+	for _, data := range []string{"BI /W 1 /H 1 ID 012345678901234567890 EI BT (AB) Tj ET", "/ReversedChars BMC /ReversedChars BMC BT (BA) Tj ET EMC EMC"} {
+		d, e := pdfparser.ParseBytes(build(data), pdfparser.WithMaxInlineBytes(30))
+		if e != nil {
+			t.Fatal(e)
+		}
+		if got, e := d.Text(); e != nil || got != "AB\n\nAB" {
+			t.Fatal(got, e)
+		}
+	}
+}

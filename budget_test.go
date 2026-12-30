@@ -77,7 +77,7 @@ func TestInlineImageReads(t *testing.T) {
 	const img = "BI /W 1 /H 1 ID x EI "
 	data := []byte(strings.Repeat(img, 10000) + "BT ET")
 	b := new(workBudget)
-	if cmds, err := tokenize(data, true, b); err != nil || len(cmds) != 2 || b.text != (len(img)-3)*10000 {
+	if cmds, err := tokenize(data, true, b); err != nil || len(cmds) != 2 || b.text != len(" /W 1 /H 1 ID ")*10000 {
 		t.Fatal(len(cmds), err, b.text)
 	}
 	b.text = (32 << 20) - 1
@@ -147,5 +147,20 @@ func TestSharedFormNames(t *testing.T) {
 	doc.Init()
 	if len(doc.forms[objs["1_0"].header]) != 1 || len(doc.xSets[objs["2_0"].header]) != 2 {
 		t.Fatal("form names")
+	}
+}
+
+func TestRangeWidths(t *testing.T) {
+	h, err := ParseHeader("<< /FirstChar 1 /LastChar 4 /Widths [10 20 30 40] >>", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newFontFromObject(NewObject(nil, h, nil))
+	f.Init()
+	f.table = map[uint32]string{}
+	f.ranges = []codeRange{{1, 3, 65, ""}, {4, 4, 66, ""}}
+	width, missing := f.CalculateTextWidth("ABC?")
+	if width == nil || *width != 80 || strings.Join(missing, "") != "?" {
+		t.Fatal(width, missing)
 	}
 }

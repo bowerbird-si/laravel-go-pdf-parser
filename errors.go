@@ -136,3 +136,12 @@ func (e *FilterError) Error() string {
 func (e *FilterError) Unwrap() error {
 	return e.Err
 }
+
+// LimitContentReferences counts page content references.
+const LimitContentReferences LimitKind = "max_content_references"
+
+// LimitScanBytes counts content bytes scanned.
+const LimitScanBytes LimitKind = "max_scan_bytes"
+
+// LimitInlineBytes counts inline image header and unsuccessful search bytes.
+const LimitInlineBytes LimitKind = "max_inline_bytes"

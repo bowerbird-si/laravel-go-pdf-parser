@@ -520,19 +520,24 @@ func (f *Font) CalculateTextWidth(text string) (*float64, []string) {
 		}
 	}
 
+	spans := make([]codeRange, 0, len(f.ranges))
+	for _, span := range f.ranges {
+		if span.prefix == "" {
+			spans = append(spans, codeRange{lo: span.base, hi: span.base + (span.hi - span.lo), base: span.lo})
+		}
+	}
+	spans = normalizeRanges(spans)
 	var total float64
 	foundAny := false
 	for _, r := range text {
 		ch := string(r)
 		code, ok := reverse[ch]
 		if !ok {
-			for i := len(f.ranges) - 1; i >= 0; i-- {
-				span := f.ranges[i]
-				if span.prefix == "" && uint32(r) >= span.base && uint32(r)-span.base <= span.hi-span.lo {
-					code = int(span.lo + uint32(r) - span.base)
-					ok = true
-					break
-				}
+			cp := uint32(r)
+			i := sort.Search(len(spans), func(i int) bool { return spans[i].hi >= cp })
+			if i < len(spans) && spans[i].lo <= cp {
+				code = int(spans[i].base + (cp - spans[i].lo))
+				ok = true
 			}
 		}
 		if !ok || code < firstChar || code > lastChar {

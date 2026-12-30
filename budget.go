@@ -2,11 +2,12 @@ package pdfparser
 
 // Count tokens before allocating the element and command collections.
 type workBudget struct {
-	limit, scanned      int
-	checked             map[*Header]bool
-	small               *[256]*Element
-	values, forms, text int
-	seen                map[*Object]bool
+	references, scanLimit, inlineLimit, formLimit int
+	limit, scanned                                int
+	checked                                       map[*Header]bool
+	small                                         *[256]*Element
+	values, forms, text                           int
+	seen                                          map[*Object]bool
 }
 
 func charge(used *int, n, limit int, kind LimitKind) error {
@@ -17,7 +18,7 @@ func charge(used *int, n, limit int, kind LimitKind) error {
 	return nil
 }
 
-const objectLimit = 2_000_000
+const objectLimit = 1_250_000
 
 func (b *workBudget) cap() int {
 	if b.limit > 0 {
@@ -29,6 +30,9 @@ func newExtraction(d *Document) *extraction {
 	x := new(extraction)
 	if d != nil {
 		x.tokens.limit = d.cfg.MaxPageTokens
+		x.tokens.scanLimit = d.cfg.MaxScanBytes
+		x.tokens.inlineLimit = d.cfg.MaxInlineBytes
+		x.tokens.formLimit = d.cfg.MaxForms
 	}
 	return x
 }
@@ -90,8 +94,8 @@ func (b *workBudget) details(d *Document) error {
 					}
 				}
 			}
-			stack = append(stack, el.arr...)
-			if el.header != nil {
+			stack = append(stack, el.Array()...)
+			if el.Header() != nil {
 				for _, v := range el.header.elements {
 					stack = append(stack, v)
 				}

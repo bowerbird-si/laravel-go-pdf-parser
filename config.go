@@ -72,6 +72,14 @@ const (
 // Start from [DefaultConfig] or configure a [Parser] with functional [Option] values.
 // PHP equivalent: Smalot\PdfParser\Config and Parser::__construct($cfg, $config).
 type Config struct {
+	// MaxContentReferences limits page content references.
+	MaxContentReferences int
+	// MaxScanBytes limits content bytes scanned.
+	MaxScanBytes int
+	// MaxInlineBytes limits inline image header and unsuccessful search bytes.
+	MaxInlineBytes int
+	// MaxForms limits form visits.
+	MaxForms int
 	// MaxTotalTokens limits content tokens per document text call.
 	MaxTotalTokens int
 	// MaxPageTokens limits content tokens per page.
@@ -176,7 +184,11 @@ func DefaultConfig() Config {
 		MaxPageTreeDepth:            DefaultMaxPageTreeDepth,
 		MaxValues:                   objectLimit,
 		MaxPageTokens:               1_000_000,
-		MaxTotalTokens:              32_000_000,
+		MaxContentReferences:        1_000_000,
+		MaxScanBytes:                268_435_456,
+		MaxInlineBytes:              33_554_432,
+		MaxForms:                    100_000,
+		MaxTotalTokens:              20_000_000,
 		MaxPages:                    DefaultMaxPages,
 		MaxBFRangeSpan:              DefaultMaxBFRangeSpan,
 		MaxCMapEntries:              DefaultMaxCMapEntries,
@@ -220,6 +232,18 @@ func (c Config) Validate() error {
 	}
 	if c.MaxPageTokens <= 0 {
 		return fmt.Errorf("%w: MaxPageTokens must be positive", ErrInvalidOption)
+	}
+	if c.MaxContentReferences <= 0 {
+		return fmt.Errorf("%w: MaxContentReferences must be positive", ErrInvalidOption)
+	}
+	if c.MaxScanBytes <= 0 {
+		return fmt.Errorf("%w: MaxScanBytes must be positive", ErrInvalidOption)
+	}
+	if c.MaxInlineBytes <= 0 {
+		return fmt.Errorf("%w: MaxInlineBytes must be positive", ErrInvalidOption)
+	}
+	if c.MaxForms <= 0 {
+		return fmt.Errorf("%w: MaxForms must be positive", ErrInvalidOption)
 	}
 	if c.MaxTotalTokens <= 0 {
 		return fmt.Errorf("%w: MaxTotalTokens must be positive", ErrInvalidOption)
@@ -315,8 +339,20 @@ func (c Config) withDefaults() Config {
 	if c.MaxPageTokens == 0 {
 		c.MaxPageTokens = 1_000_000
 	}
+	if c.MaxContentReferences == 0 {
+		c.MaxContentReferences = 1_000_000
+	}
+	if c.MaxScanBytes == 0 {
+		c.MaxScanBytes = 268_435_456
+	}
+	if c.MaxInlineBytes == 0 {
+		c.MaxInlineBytes = 33_554_432
+	}
+	if c.MaxForms == 0 {
+		c.MaxForms = 100_000
+	}
 	if c.MaxTotalTokens == 0 {
-		c.MaxTotalTokens = 32_000_000
+		c.MaxTotalTokens = 20_000_000
 	}
 	if c.MaxPages == 0 {
 		c.MaxPages = DefaultMaxPages
@@ -548,4 +584,24 @@ func WithMaxPageTokens(limit int) Option {
 // WithMaxTotalTokens sets the MaxTotalTokens allowance.
 func WithMaxTotalTokens(limit int) Option {
 	return optionFunc(func(c *Config) error { c.MaxTotalTokens = limit; return nil })
+}
+
+// WithMaxContentReferences limits page content references.
+func WithMaxContentReferences(limit int) Option {
+	return optionFunc(func(c *Config) error { c.MaxContentReferences = limit; return nil })
+}
+
+// WithMaxScanBytes limits content bytes scanned.
+func WithMaxScanBytes(limit int) Option {
+	return optionFunc(func(c *Config) error { c.MaxScanBytes = limit; return nil })
+}
+
+// WithMaxInlineBytes limits inline image header and unsuccessful search bytes.
+func WithMaxInlineBytes(limit int) Option {
+	return optionFunc(func(c *Config) error { c.MaxInlineBytes = limit; return nil })
+}
+
+// WithMaxForms limits form visits.
+func WithMaxForms(limit int) Option {
+	return optionFunc(func(c *Config) error { c.MaxForms = limit; return nil })
 }

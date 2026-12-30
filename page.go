@@ -46,7 +46,7 @@ func (p *Page) chargeContents(budget *byteBudget, work *workBudget) error {
 			if err := charge(&visits, 1, 10000, LimitForms); err != nil {
 				return err
 			}
-			if err := charge(&work.forms, 1, 100000, LimitForms); err != nil {
+			if err := charge(&work.forms, 1, p.doc.cfg.MaxForms, LimitForms); err != nil {
 				return err
 			}
 			if err := budget.reserve(int64(len(o.content))); err != nil {
@@ -55,7 +55,7 @@ func (p *Page) chargeContents(budget *byteBudget, work *workBudget) error {
 			pending = append(pending, o.header)
 		}
 	}
-	charge := func(el *Element) error {
+	chargeStream := func(el *Element) error {
 		var size int
 		if id, ok := el.RefID(); ok {
 			if obj := p.doc.ObjectByID(id); obj != nil {
@@ -66,18 +66,27 @@ func (p *Page) chargeContents(budget *byteBudget, work *workBudget) error {
 	}
 	raw := p.header.GetRaw("Contents")
 	if raw.Kind() == ElementKindArray {
+		if err := charge(&work.references, len(raw.Array()), p.doc.cfg.MaxContentReferences, LimitContentReferences); err != nil {
+			return err
+		}
 		for _, el := range raw.Array() {
-			if err := charge(el); err != nil {
+			if err := chargeStream(el); err != nil {
 				return err
 			}
 		}
 	} else if obj := p.header.GetObject("Contents"); obj != nil {
 		if obj.hasContent {
-			return charge(raw)
+			if err := charge(&work.references, 1, p.doc.cfg.MaxContentReferences, LimitContentReferences); err != nil {
+				return err
+			}
+			return chargeStream(raw)
 		}
 		if obj.header != nil {
-			for _, k := range obj.header.Keys() {
-				if err := charge(obj.header.GetRaw(k)); err != nil {
+			if err := charge(&work.references, len(obj.header.order), p.doc.cfg.MaxContentReferences, LimitContentReferences); err != nil {
+				return err
+			}
+			for _, k := range obj.header.order {
+				if err := chargeStream(obj.header.GetRaw(k)); err != nil {
 					return err
 				}
 			}
@@ -106,7 +115,7 @@ func (p *Page) resolveContentStream() []byte {
 		// Indirect object wrapping an array of stream references (SPEC §3.6 page.get_text).
 		if obj.header != nil {
 			var buf bytes.Buffer
-			for _, k := range obj.header.Keys() {
+			for _, k := range obj.header.order {
 				el := obj.header.GetRaw(k)
 				if id, ok := el.RefID(); ok && p.doc != nil {
 					if part := p.doc.ObjectByID(id); part != nil && part.hasContent {
