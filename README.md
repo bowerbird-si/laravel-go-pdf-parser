@@ -1,7 +1,7 @@
 # laravel-go-pdf-parser
 
 <!-- kit:badges -->
-[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-go-pdf-parser/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-go-pdf-parser/actions/workflows/ci.yml) [![status: alpha](https://img.shields.io/badge/status-alpha-orange?style=flat)](#status-and-licence) [![Go reference](https://img.shields.io/badge/pkg.go.dev-reference-blue?style=flat&logo=go)](https://pkg.go.dev/github.com/bowerbird-si/laravel-go-pdf-parser) [![docs](https://img.shields.io/badge/docs-guide-blue?style=flat&logo=readthedocs)](https://oss.bowerbird.si/go-pdf-parser/) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20144%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![Go 1.27](https://img.shields.io/badge/Go-1.27-blue?style=flat&logo=go)](#compatibility) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue?style=flat)](LICENSE) [![Discord](https://img.shields.io/badge/community-Discord-5865F2?style=flat&logo=discord)](https://bowerbird.si/community)
+[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-go-pdf-parser/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-go-pdf-parser/actions/workflows/ci.yml) [![status: alpha](https://img.shields.io/badge/status-alpha-orange?style=flat)](#status-and-licence) [![Go reference](https://img.shields.io/badge/pkg.go.dev-reference-blue?style=flat&logo=go)](https://pkg.go.dev/github.com/bowerbird-si/laravel-go-pdf-parser) [![docs](https://img.shields.io/badge/docs-guide-blue?style=flat&logo=readthedocs)](https://oss.bowerbird.si/go-pdf-parser/) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20152%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![Go 1.27](https://img.shields.io/badge/Go-1.27-blue?style=flat&logo=go)](#compatibility) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue?style=flat)](LICENSE) [![Discord](https://img.shields.io/badge/community-Discord-5865F2?style=flat&logo=discord)](https://bowerbird.si/community)
 <!-- /kit:badges -->
 
 Independent Go implementation of the behaviour of [`smalot/pdfparser`](https://github.com/smalot/pdfparser): PDF parsing, text extraction, font decoding and metadata reading for Laravel for Go.
@@ -69,7 +69,7 @@ Follows [smalot/pdfparser](https://github.com/smalot/pdfparser) 2.15.0 (commit `
 
 | Parity level | Abilities | Covered | Diverged | Planned | PHP fixtures | Last verified |
 | --- | --- | --- | --- | --- | --- | --- |
-| full | 71 | 64 | 7 | 0 | 144 | 2026-12-30 |
+| full | 71 | 64 | 7 | 0 | 152 | 2026-12-30 |
 
 Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/laravel-go-pdf-parser/blob/main/parity.toml), with the tests that cover it or the reason it differs.
 <!-- /kit:parity -->
@@ -114,7 +114,7 @@ Use `pdfparser.New(...)` with functional options (`WithDecodeMemoryLimit`, `With
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-73 tests · 144 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
+73 tests · 152 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

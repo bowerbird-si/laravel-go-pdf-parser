@@ -88,7 +88,7 @@ These seven abilities are marked `diverged` in [`parity.toml`](../parity.toml):
 6. **Catalog selection (`document.get_pages`)**
    For incremental PDFs, the trailer’s `/Root` selects the catalog. A newer revision can replace or free an object. This can produce different pages from PHP when multiple catalogs remain in the file.
 7. **Page text (`page.get_text`)**
-   The parser preserves mapped ligatures and characters outside the basic multilingual plane where PHP can return control bytes or `??`. It ignores PDF comments and stray operators inside text arrays. Inferred spaces, tabs and line breaks can differ, particularly in forms and rotated text. A text block keeps relative moves across `Tm` commands until the next `BT`. An indirect encoding dictionary with a base encoding and differences can map the space glyph to a no-break space.
+   The parser preserves mapped ligatures and characters outside the basic multilingual plane where PHP can return control bytes or `??`. It ignores PDF comments and stray operators inside text arrays. Inferred spaces, tabs and line breaks can differ, especially when the selected fonts differ. Form text keeps its trailing space. Line moves reset horizontal positioning. The double-quote operator emits only the decoded string, while PHP can include the numeric operands. A text block keeps relative moves across `Tm` commands until the next `BT`. An indirect encoding dictionary with a base encoding and differences can map the space glyph to a no-break space.
 
 ## Stream recovery
 

@@ -759,9 +759,9 @@ func extractCommands(commands []Command, resourceObj *Object, page *Page, withWh
 				if reversed {
 					dx = prevX - curX
 				}
-				if dx >= math.Abs(factorX*7.0) && math.Abs(factorX) > 0 {
+				if dx >= math.Abs(factorX*7.0) {
 					wsPrefix = "\t"
-				} else if dx >= math.Abs(factorX*2.0) && math.Abs(factorX) > 0 {
+				} else if dx >= math.Abs(factorX*2.0) {
 					wsPrefix = " "
 				}
 			}
@@ -880,10 +880,12 @@ func extractCommands(commands []Command, resourceObj *Object, page *Page, withWh
 			}
 
 		case "T*":
+			tdX, prevX = 0, 0
 			tdY -= tl
 
 		case "Tj", "TJ", "'", `"`:
 			if cmd.Operator == "'" || cmd.Operator == `"` {
+				tdX, prevX = 0, 0
 				tdY -= tl
 			}
 			curX := cm[4] + tm[4] + tdX
@@ -996,9 +998,9 @@ func extractCommands(commands []Command, resourceObj *Object, page *Page, withWh
 				xText := extractTextFromStream(xobj.content, xobj, page, true, visited, depth+1, x)
 				if xText != " " && xText != "" {
 					if inReversed() {
-						revBuf = append(revBuf, strings.TrimRight(xText, " "))
+						revBuf = append(revBuf, xText)
 					} else {
-						outParts = append(outParts, strings.TrimRight(xText, " "))
+						outParts = append(outParts, xText)
 					}
 				}
 			} else {

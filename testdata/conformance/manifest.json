@@ -24,9 +24,16 @@
         "flate_chain_ascii85.pdf",
         "flate_content.pdf",
         "font_fallback_control.pdf",
+        "font_resource_typed.pdf",
+        "font_resource_untyped.pdf",
         "font_widths.pdf",
+        "form-empty.pdf",
+        "form-spacing.pdf",
         "inline_image.pdf",
         "leading_junk.pdf",
+        "line-move-first.pdf",
+        "line-move-leading.pdf",
+        "line-move-no-leading.pdf",
         "lzw_content.pdf",
         "marked_actual_text.pdf",
         "marked_reversed_chars.pdf",
@@ -35,6 +42,7 @@
         "missing_catalog_error.pdf",
         "multipage.pdf",
         "no_catalog_pages_fallback.pdf",
+        "rotated-45.pdf",
         "run_length_content.pdf",
         "simple_hello.pdf",
         "text_layout_positioning.pdf",
@@ -50,7 +58,7 @@
     ],
     "files": {
         "config_errors.json": 17,
-        "document.json": 20,
+        "document.json": 28,
         "filters.json": 31,
         "fonts_encodings.json": 23,
         "layout_tm.json": 11,
@@ -58,5 +66,5 @@
         "page_text.json": 12,
         "xref_objects.json": 25
     },
-    "total_cases": 144
+    "total_cases": 152
 }

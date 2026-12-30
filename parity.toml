@@ -13,8 +13,8 @@ url = "https://github.com/smalot/pdfparser"
 [fixtures]
 # The fixtures come from their owner, another port of the same package. `scripts/kit parity sync`
 # copies them into `path` and copies the owner's count here; the owner's ability ids are shared.
-count = 144
-source = "github.com/bowerbird-si/laravel-rust-pdf-parser@aa9b7b299721c9ff6c5e9426e49d2595118d6f5a:conformance/fixtures"
+count = 152
+source = "github.com/bowerbird-si/laravel-rust-pdf-parser@ef600570c9804b4bab4e78c93ec7ebc0174dd0bf:conformance/fixtures"
 path = "testdata/conformance"
 
 [parity]
@@ -315,6 +315,12 @@ upstream = "Document::getText(?int $pageLimit = null): string"
 status = "covered"
 core = true
 tests = [
+  "conformance_test.go::TestConformanceSuite/document/form-spacing",
+  "conformance_test.go::TestConformanceSuite/document/form-empty",
+  "conformance_test.go::TestConformanceSuite/document/line-move-no-leading",
+  "conformance_test.go::TestConformanceSuite/document/line-move-leading",
+  "conformance_test.go::TestConformanceSuite/document/line-move-first",
+  "conformance_test.go::TestConformanceSuite/document/rotated-45",
   "conformance_test.go::TestConformanceSuite/document/document-text-simple-hello",
   "conformance_test.go::TestConformanceSuite/document/document-text-multipage-all",
   "conformance_test.go::TestConformanceSuite/document/document-text-multipage-limit-1",
@@ -426,7 +432,7 @@ tests = ["abilities_test.go::TestDocumentSetObjectsTrailerAndPagesShallowDeep"]
 id = "page.get_text"
 upstream = "Page::getText(?Page $page = null): string"
 status = "diverged"
-reason = "Page text preserves Unicode ligatures and supplementary characters, ignores PDF comments and may place whitespace differently from PHP."
+reason = "Page text preserves Unicode ligatures and supplementary characters, ignores PDF comments and may place whitespace differently when font selection differs."
 core = true
 tests = [
   "security_test.go::TestTextDecodingOptions",

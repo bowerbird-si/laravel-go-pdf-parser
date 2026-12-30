@@ -809,7 +809,7 @@ func TestTextDecodingOptions(t *testing.T) {
 		{"BT /F1 12 Tf (A) Tj q /F2 12 Tf (A) Tj Q (A) Tj ET", "xAx"},
 		{"/ReversedChars BMC BT (abc) Tj ET /ReversedChars BMC BT (def) Tj ET EMC EMC", "cbafed"},
 		{"/ReversedChars BMC BT (abc) Tj ET", "cba"},
-		{"/ReversedChars BMC BT (abc) Tj ET /X Do EMC", "cbafed"},
+		{"/ReversedChars BMC BT (abc) Tj ET /X Do EMC", "cba fed"},
 	} {
 		data := buildMinimalTestPDF(map[int]string{
 			1: "<< /Type /Catalog /Pages 2 0 R >>", 2: "<< /Type /Pages /Kids [3 0 R 3 0 R] /Count 2 >>",

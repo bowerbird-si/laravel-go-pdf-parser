@@ -10,6 +10,102 @@
     "group": "document",
     "cases": [
         {
+            "id": "form-spacing",
+            "ability": "document.get_text",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "form-spacing.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "BeforeAlpha Beta  After"
+            }
+        },
+        {
+            "id": "form-empty",
+            "ability": "document.get_text",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "form-empty.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "BeforeAfter"
+            }
+        },
+        {
+            "id": "line-move-no-leading",
+            "ability": "document.get_text",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "line-move-no-leading.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "one\ttwo\tthree"
+            }
+        },
+        {
+            "id": "line-move-leading",
+            "ability": "document.get_text",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "line-move-leading.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "one\ntwo\nthree"
+            }
+        },
+        {
+            "id": "line-move-first",
+            "ability": "document.get_text",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "line-move-first.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "one"
+            }
+        },
+        {
+            "id": "rotated-45",
+            "ability": "document.get_text",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "rotated-45.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "one\ttwo\tthree\tfour"
+            }
+        },
+        {
+            "id": "document-font-resource-typed",
+            "ability": "document.get_text",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "font_resource_typed.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "ZZ"
+            }
+        },
+        {
+            "id": "document-font-resource-untyped",
+            "ability": "document.get_text",
+            "op": "document.get_text",
+            "input": {
+                "pdf": "font_resource_untyped.pdf"
+            },
+            "expected": {
+                "status": "ok",
+                "value": "AA"
+            }
+        },
+        {
             "id": "document-text-simple-hello",
             "ability": "document.get_text",
             "op": "document.get_text",
