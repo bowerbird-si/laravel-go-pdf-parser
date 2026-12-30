@@ -475,7 +475,7 @@ func TestConfiguredLimits(t *testing.T) {
 		t.Fatal(c)
 	}
 	d.MaxInputBytes = 0
-	p, err = pdfparser.New(pdfparser.WithConfig(d))
+	_, err = pdfparser.New(pdfparser.WithConfig(d))
 	if !errors.Is(err, pdfparser.ErrInvalidOption) {
 		t.Fatalf("explicit input limit: %v", err)
 	}
