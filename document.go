@@ -23,29 +23,30 @@ type fontSet struct {
 // Document represents a parsed PDF document, safe for concurrent read access after parsing.
 // PHP equivalent: Smalot\PdfParser\Document.
 type Document struct {
-	work        workBudget
-	pages       []*Page
-	pageNumbers map[string]int
-	encCache    map[string]*Encoding
-	formKeys    map[*Header]*Header
-	forms       map[*Header][]*Object
-	fontSets    map[*Header]fontSet
-	xSets       map[*Header]map[string]*Object
-	initErr     error
-	mapsByID    map[string]*cmapTable
-	mappings    int
-	targets     int
-	widths      map[string][]*Element
-	inline      map[*Header]*Font
-	cfg         Config
-	trailer     *Header
-	objects     map[string]*Object
-	objectIDs   []string
-	dictionary  map[string]TypeIndex
-	xmp         map[string]any
-	details     map[string]any
-	firstFont   *Font
-	inited      bool
+	work                workBudget
+	pages               []*Page
+	pageNumbers         map[string]int
+	encCache            map[string]*Encoding
+	formKeys            map[*Header]*Header
+	forms               map[*Header][]*Object
+	fontSets            map[*Header]fontSet
+	xSets               map[*Header]map[string]*Object
+	initErr             error
+	mapsByID            map[string]*cmapTable
+	mappings            int
+	targets             int
+	widths              map[string][]*Element
+	fontCount, xmpNodes int
+	inline              map[*Header]*Font
+	cfg                 Config
+	trailer             *Header
+	objects             map[string]*Object
+	objectIDs           []string
+	dictionary          map[string]TypeIndex
+	xmp                 map[string]any
+	details             map[string]any
+	firstFont           *Font
+	inited              bool
 }
 
 // NewDocument creates an empty [Document] that can be populated programmatically
@@ -108,7 +109,7 @@ func (d *Document) ExtractXMPMetadata(xmlContent string) {
 	if d.xmp == nil {
 		d.xmp = make(map[string]any)
 	}
-	parsed := readPacket(xmlContent, d.cfg, &d.initErr)
+	parsed := readPacket(xmlContent, d.cfg, &d.initErr, &d.xmpNodes)
 	if parsed == nil {
 		return
 	}
@@ -156,6 +157,8 @@ func (d *Document) Init() {
 	d.pages = nil
 	d.encCache = make(map[string]*Encoding)
 	d.mapsByID = make(map[string]*cmapTable)
+	d.fontCount = 0
+	d.inited = false
 	d.inline = make(map[*Header]*Font)
 	d.mappings = 0
 	d.targets = 0
@@ -170,6 +173,9 @@ func (d *Document) Init() {
 	for _, id := range d.objectIDs {
 		obj := d.objects[id]
 		if obj != nil && obj.font != nil {
+			if !d.countFont() {
+				return
+			}
 			obj.font.initWithMaps(d.mapsByID)
 			if d.initErr != nil {
 				return
@@ -638,4 +644,13 @@ func stripBackslashCR(b []byte) []byte {
 		out = append(out, b[i])
 	}
 	return out
+}
+
+func (d *Document) countFont() bool {
+	d.fontCount++
+	if limit := d.cfg.MaxFonts; limit > 0 && d.fontCount > limit {
+		d.initErr = &LimitError{Kind: LimitFonts, Limit: int64(limit), Actual: int64(d.fontCount)}
+		return false
+	}
+	return true
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -230,23 +231,28 @@ func decodeNamedEncoding(name string, raw []byte) string {
 	}
 }
 
-func baseEncodingTable(name string) ([256]rune, error) {
-	switch name {
-	case "", "StandardEncoding":
-		return standardEncodingTable, nil
-	case "WinAnsiEncoding":
-		return winAnsiTable, nil
-	case "MacRomanEncoding":
-		return macRomanTable, nil
-	case "PDFDocEncoding":
-		return pdfDocTable, nil
-	case "ISOLatin1Encoding":
-		return isoLatin1Table(), nil
-	case "ISOLatin9Encoding":
-		return isoLatin9Table(), nil
-	default:
-		return [256]rune{}, fmt.Errorf("%w: %q", ErrEncodingNotFound, name)
-	}
+type encodingTable struct {
+	mapping    [256]rune
+	hasMapping [256]bool
+}
+
+func lazyEncoding(load func() [256]rune) func() *encodingTable {
+	return sync.OnceValue(func() *encodingTable {
+		t := &encodingTable{mapping: load()}
+		for i, v := range t.mapping {
+			t.hasMapping[i] = v >= 0
+		}
+		return t
+	})
+}
+
+var encodingTables = map[string]func() *encodingTable{
+	"StandardEncoding":  lazyEncoding(func() [256]rune { return standardEncodingTable }),
+	"WinAnsiEncoding":   lazyEncoding(func() [256]rune { return winAnsiTable }),
+	"MacRomanEncoding":  lazyEncoding(func() [256]rune { return macRomanTable }),
+	"PDFDocEncoding":    lazyEncoding(func() [256]rune { return pdfDocTable }),
+	"ISOLatin1Encoding": lazyEncoding(isoLatin1Table),
+	"ISOLatin9Encoding": lazyEncoding(isoLatin9Table),
 }
 
 // Encoding represents a PDF font encoding dictionary with optional /BaseEncoding
@@ -256,8 +262,7 @@ type Encoding struct {
 	header       *Header
 	doc          *Document
 	baseEncoding string
-	mapping      [256]rune
-	hasMapping   [256]bool
+	table        func() *encodingTable
 	initialized  bool
 }
 
@@ -274,7 +279,7 @@ func NewEncoding(doc *Document, header *Header) *Encoding {
 	}
 }
 
-// Init loads the base encoding table and applies any /Differences overrides.
+// Init validates the base encoding. Translation builds the table on first use.
 // Returns [ErrEncodingNotFound] if /BaseEncoding names an unknown encoding.
 // PHP equivalent: Encoding::init().
 func (e *Encoding) Init() error {
@@ -282,33 +287,42 @@ func (e *Encoding) Init() error {
 	if e.header != nil && e.header.Has("BaseEncoding") {
 		baseName = e.header.GetRaw("BaseEncoding").String()
 	}
-	table, err := baseEncodingTable(baseName)
-	if err != nil {
-		return err
+
+	key := baseName
+	if key == "" {
+		key = "StandardEncoding"
+	}
+	base, ok := encodingTables[key]
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrEncodingNotFound, baseName)
 	}
 	e.baseEncoding = baseName
-	e.mapping = table
-	for i := range 256 {
-		e.hasMapping[i] = table[i] >= 0
+	e.table = base
+	e.initialized = true
+	if e.header == nil || !e.header.Has("Differences") {
+		return nil
 	}
-
-	if e.header != nil && e.header.Has("Differences") {
-		diffEl := e.header.GetRaw("Differences")
-		if diffEl.Kind() == ElementKindXRef && e.doc != nil {
-			if id, ok := diffEl.RefID(); ok {
-				if obj := e.doc.ObjectByID(id); obj != nil && obj.header != nil {
-					var arr []*Element
-					for _, k := range obj.header.Keys() {
-						arr = append(arr, obj.header.GetRaw(k))
-					}
-					applyDifferences(&e.mapping, &e.hasMapping, arr)
+	e.table = sync.OnceValue(func() *encodingTable {
+		diff := e.header.GetRaw("Differences")
+		arr := diff.Array()
+		if id, ok := diff.RefID(); ok && e.doc != nil {
+			if obj := e.doc.ObjectByID(id); obj != nil && obj.header != nil {
+				for _, key := range obj.header.order {
+					arr = append(arr, obj.header.GetRaw(key))
 				}
 			}
-		} else if diffEl.Kind() == ElementKindArray {
-			applyDifferences(&e.mapping, &e.hasMapping, diffEl.Array())
 		}
-	}
-	e.initialized = true
+		original := base()
+		if len(arr) == 0 {
+			return original
+		}
+		t := *original
+		applyDifferences(&t.mapping, &t.hasMapping, arr)
+		if t == *original {
+			return original
+		}
+		return &t
+	})
 	return nil
 }
 
@@ -364,10 +378,14 @@ func (e *Encoding) TranslateChar(code int) (rune, bool) {
 	if !e.initialized {
 		_ = e.Init()
 	}
-	if !e.hasMapping[code] {
+	if e.table == nil {
 		return 0, false
 	}
-	return e.mapping[code], true
+	table := e.table()
+	if !table.hasMapping[code] {
+		return 0, false
+	}
+	return table.mapping[code], true
 }
 
 // Details returns encoding metadata including BaseEncoding and Differences.
@@ -404,11 +422,15 @@ func (e *Encoding) DecodeBytes(raw []byte) string {
 	if !e.initialized {
 		_ = e.Init()
 	}
+	var table *encodingTable
+	if e.table != nil {
+		table = e.table()
+	}
 	var sb strings.Builder
 	sb.Grow(len(raw))
 	for _, b := range raw {
-		if e.hasMapping[b] {
-			sb.WriteRune(e.mapping[b])
+		if table != nil && table.hasMapping[b] {
+			sb.WriteRune(table.mapping[b])
 		} else {
 			sb.WriteRune(rune(b))
 		}

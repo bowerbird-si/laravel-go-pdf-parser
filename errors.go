@@ -140,6 +140,12 @@ func (e *FilterError) Unwrap() error {
 // LimitContentReferences counts page content references.
 const LimitContentReferences LimitKind = "max_content_references"
 
+// LimitFonts counts inline and indirect fonts per document.
+const LimitFonts LimitKind = "max_fonts"
+
+// LimitTotalXMPNodes counts XMP nodes across all packets per document.
+const LimitTotalXMPNodes LimitKind = "max_total_xmp_nodes"
+
 // LimitScanBytes counts content bytes scanned.
 const LimitScanBytes LimitKind = "max_scan_bytes"
 

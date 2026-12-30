@@ -106,6 +106,11 @@ func (f *Font) initWithMaps(mapsByID map[string]*cmapTable) {
 				mapsByID[tuObj.id] = tbl
 			}
 			if tbl != nil {
+				if tbl.widthIndex == nil {
+					source := &Font{table: tbl.entries, ranges: tbl.ranges}
+					tbl.widthIndex = sync.OnceValue(source.buildWidthIndex)
+				}
+				f.widthIndex = tbl.widthIndex
 				f.table = tbl.entries
 				f.ranges = tbl.ranges
 				f.fromBytes = tbl.fromBytes

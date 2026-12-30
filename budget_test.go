@@ -197,3 +197,27 @@ func TestSectionAllowance(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBaseEncodingTables(t *testing.T) {
+	makeEncoding := func(raw string) *Encoding {
+		t.Helper()
+		h, err := ParseHeader(raw, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e := NewEncoding(nil, h)
+		if err = e.Init(); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	a := makeEncoding("<< /BaseEncoding /WinAnsiEncoding >>")
+	b := makeEncoding("<< /BaseEncoding /WinAnsiEncoding /Differences [] >>")
+	c := makeEncoding("<< /BaseEncoding /WinAnsiEncoding /Differences [65 /B] >>")
+	if a.table() != b.table() || a.table() == c.table() {
+		t.Fatal("unexpected encoding table sharing")
+	}
+	if a.DecodeBytes([]byte("A")) != "A" || c.DecodeBytes([]byte("A")) != "B" {
+		t.Fatal("unexpected translation")
+	}
+}

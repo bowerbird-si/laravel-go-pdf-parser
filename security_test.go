@@ -827,3 +827,49 @@ func TestTextDecodingOptions(t *testing.T) {
 		}
 	}
 }
+
+func TestDocumentResourceLimits(t *testing.T) {
+	packet := makeStreamObj("/Type /Metadata /Subtype /XML", []byte("<root><field>one</field></root>"))
+	pdf := buildMinimalTestPDF(map[int]string{
+		1: "<< /Type /Catalog /Pages 2 0 R >>",
+		2: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		3: "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 4 0 R /F2 << /Type /Font >> >> >> >>",
+		4: "<< /Type /Font >>", 5: packet, 6: packet,
+	}, map[string]string{"Root": "1 0 R"})
+	if _, err := pdfparser.ParseBytes(pdf, pdfparser.WithMaxFonts(2), pdfparser.WithMaxTotalXMPNodes(4), pdfparser.WithMaxXMPNodes(2)); err != nil {
+		t.Fatal(err)
+	}
+	for kind, opt := range map[pdfparser.LimitKind]pdfparser.Option{
+		pdfparser.LimitFonts:         pdfparser.WithMaxFonts(1),
+		pdfparser.LimitTotalXMPNodes: pdfparser.WithMaxTotalXMPNodes(3),
+		pdfparser.LimitXMPNodes:      pdfparser.WithMaxXMPNodes(1),
+	} {
+		_, err := pdfparser.ParseBytes(pdf, opt)
+		var limit *pdfparser.LimitError
+		if !errors.As(err, &limit) || limit.Kind != kind {
+			t.Fatalf("expected %v, got %v", kind, err)
+		}
+	}
+}
+
+func TestSharedStreamFilters(t *testing.T) {
+	stream := makeStreamObj("/Filter 6 0 R /DecodeParms [7 0 R null]", []byte("41>"))
+	pdf := buildMinimalTestPDF(map[int]string{
+		1: "<< /Type /Catalog /Pages 2 0 R >>",
+		2: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		3: "<< /Type /Page /Parent 2 0 R >>",
+		4: stream, 5: stream, 6: "[/ASCIIHexDecode /DCTDecode]", 7: "<< /Predictor 1 >>",
+	}, map[string]string{"Root": "1 0 R"})
+	doc, err := pdfparser.ParseBytes(pdf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := doc.ObjectByID("4_0").RemainingFilters()
+	if len(a) != 1 || a[0] != "DCTDecode" {
+		t.Fatal(a)
+	}
+	a[0] = "changed"
+	if b := doc.ObjectByID("5_0").RemainingFilters(); len(b) != 1 || b[0] != "DCTDecode" {
+		t.Fatal(b)
+	}
+}

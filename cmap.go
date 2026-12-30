@@ -15,11 +15,12 @@ type codeRange struct {
 	prefix       string
 }
 type cmapTable struct {
-	ranges    []codeRange
-	mappings  int
-	fromBytes int
-	toBytes   int
-	entries   map[uint32]string
+	widthIndex func() widthIndex
+	ranges     []codeRange
+	mappings   int
+	fromBytes  int
+	toBytes    int
+	entries    map[uint32]string
 }
 
 // ParseToUnicodeCMap parses a PDF /ToUnicode CMap stream per ISO 32000-1 §9.10.3

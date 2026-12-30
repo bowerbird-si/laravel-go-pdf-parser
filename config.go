@@ -38,7 +38,7 @@ const (
 	DefaultMaxXRefEntries = 1_000_000
 
 	// DefaultMaxObjects caps the total number of indirect objects extracted (including from ObjStm).
-	DefaultMaxObjects = 300_000
+	DefaultMaxObjects = 200_000
 
 	// DefaultMaxXRefSections caps the number of /Prev cross-reference sections followed.
 	DefaultMaxXRefSections = 1024
@@ -76,6 +76,10 @@ type Config struct {
 	MaxContentReferences int
 	// MaxTextDecodeBytes limits input and output across text decoding attempts.
 	MaxTextDecodeBytes int
+	// MaxFonts limits inline and indirect fonts per document.
+	MaxFonts int
+	// MaxTotalXMPNodes limits XMP nodes across all packets per document.
+	MaxTotalXMPNodes int
 	// MaxScanBytes limits content bytes scanned.
 	MaxScanBytes int
 	// MaxInlineBytes limits inline image header and unsuccessful search bytes.
@@ -188,6 +192,8 @@ func DefaultConfig() Config {
 		MaxPageTokens:               1_000_000,
 		MaxContentReferences:        1_000_000,
 		MaxTextDecodeBytes:          128 << 20,
+		MaxFonts:                    20_000,
+		MaxTotalXMPNodes:            100_000,
 		MaxScanBytes:                268_435_456,
 		MaxInlineBytes:              33_554_432,
 		MaxForms:                    100_000,
@@ -241,6 +247,12 @@ func (c Config) Validate() error {
 	}
 	if c.MaxTextDecodeBytes <= 0 {
 		return fmt.Errorf("%w: MaxTextDecodeBytes must be positive", ErrInvalidOption)
+	}
+	if c.MaxFonts <= 0 {
+		return fmt.Errorf("%w: MaxFonts must be positive", ErrInvalidOption)
+	}
+	if c.MaxTotalXMPNodes <= 0 {
+		return fmt.Errorf("%w: MaxTotalXMPNodes must be positive", ErrInvalidOption)
 	}
 	if c.MaxScanBytes <= 0 {
 		return fmt.Errorf("%w: MaxScanBytes must be positive", ErrInvalidOption)
@@ -350,6 +362,12 @@ func (c Config) withDefaults() Config {
 	}
 	if c.MaxTextDecodeBytes == 0 {
 		c.MaxTextDecodeBytes = 128 << 20
+	}
+	if c.MaxFonts == 0 {
+		c.MaxFonts = 20_000
+	}
+	if c.MaxTotalXMPNodes == 0 {
+		c.MaxTotalXMPNodes = 100_000
 	}
 	if c.MaxScanBytes == 0 {
 		c.MaxScanBytes = 268_435_456
@@ -518,7 +536,7 @@ func WithMaxXRefEntries(limit int) Option {
 	})
 }
 
-// WithMaxObjects sets the maximum number of indirect objects extracted from a PDF.
+// WithMaxObjects sets the maximum number of indirect objects extracted from a PDF (default 200,000).
 func WithMaxObjects(limit int) Option {
 	return optionFunc(func(c *Config) error {
 		c.MaxObjects = limit
@@ -580,7 +598,7 @@ func WithMaxPages(limit int) Option {
 	return optionFunc(func(c *Config) error { c.MaxPages = limit; return nil })
 }
 
-// WithMaxValues sets the MaxValues allowance.
+// WithMaxValues sets the MaxValues allowance (default 1,000,000).
 func WithMaxValues(limit int) Option {
 	return optionFunc(func(c *Config) error { c.MaxValues = limit; return nil })
 }
@@ -598,6 +616,16 @@ func WithMaxTotalTokens(limit int) Option {
 // WithMaxContentReferences limits page content references.
 func WithMaxContentReferences(limit int) Option {
 	return optionFunc(func(c *Config) error { c.MaxContentReferences = limit; return nil })
+}
+
+// WithMaxFonts limits inline and indirect fonts per document (default 20_000).
+func WithMaxFonts(limit int) Option {
+	return optionFunc(func(c *Config) error { c.MaxFonts = limit; return nil })
+}
+
+// WithMaxTotalXMPNodes limits XMP nodes across all packets per document (default 100_000).
+func WithMaxTotalXMPNodes(limit int) Option {
+	return optionFunc(func(c *Config) error { c.MaxTotalXMPNodes = limit; return nil })
 }
 
 // WithMaxScanBytes limits content bytes scanned.

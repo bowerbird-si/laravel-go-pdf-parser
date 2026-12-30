@@ -725,6 +725,7 @@ func parseIndirectObjectAt(all []byte, offset, end int, cfg Config, budget *byte
 }
 
 type indirectIndex struct {
+	filters map[string][]string
 	ends    map[int]int
 	offsets map[string]int
 	values  map[string]*Element
@@ -785,24 +786,35 @@ func resolveIndirectElement(data []byte, el *Element, cfg Config, offsetByID *in
 
 func decodeStreamFilters(data []byte, hdr *Header, raw []byte, cfg Config, budget *byteBudget, offsetByID *indirectIndex, depth int) (parsedStream, error) {
 	visited := map[string]struct{}{}
-	filterEl := resolveIndirectElement(data, hdr.GetRaw("Filter"), cfg, offsetByID, visited, depth)
-
 	var filters []string
-	switch filterEl.Kind() {
-	case ElementKindName:
-		filters = []string{filterEl.String()}
-	case ElementKindArray:
-		if n := len(filterEl.Array()); n > 64 {
-			return parsedStream{}, &LimitError{Kind: LimitFilters, Limit: 64, Actual: int64(n)}
-		}
-		for _, item := range filterEl.Array() {
-			r := resolveIndirectElement(data, item, cfg, offsetByID, visited, depth+1)
-			if r.Kind() == ElementKindName {
-				filters = append(filters, r.String())
+	id, indirect := hdr.GetRaw("Filter").RefID()
+	if indirect && offsetByID != nil {
+		filters = offsetByID.filters[id]
+	}
+	if filters == nil {
+		filterEl := resolveIndirectElement(data, hdr.GetRaw("Filter"), cfg, offsetByID, visited, depth)
+		switch filterEl.Kind() {
+		case ElementKindName:
+			filters = []string{filterEl.String()}
+		case ElementKindArray:
+			if n := len(filterEl.Array()); n > 64 {
+				return parsedStream{}, &LimitError{Kind: LimitFilters, Limit: 64, Actual: int64(n)}
+			}
+			for _, item := range filterEl.Array() {
+				r := resolveIndirectElement(data, item, cfg, offsetByID, visited, depth+1)
+				if r.Kind() == ElementKindName {
+					filters = append(filters, r.String())
+				}
 			}
 		}
-	}
 
+		if indirect && offsetByID != nil {
+			if offsetByID.filters == nil {
+				offsetByID.filters = make(map[string][]string)
+			}
+			offsetByID.filters[id] = filters
+		}
+	}
 	// Resolve optional /DecodeParms (single dictionary or parallel array of dictionaries/nulls).
 	var parms []*Header
 	if hdr.Has("DecodeParms") {

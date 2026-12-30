@@ -260,6 +260,9 @@ func collectFontsFromHeader(hdr *Header, doc *Document) (map[string]*Font, []*Fo
 				f = doc.inline[v]
 				break
 			}
+			if doc != nil && !doc.inited && !doc.countFont() {
+				return fonts, order
+			}
 			obj := newObjectFromHeader("", v, nil, false)
 			obj.attachDoc(doc)
 			f = newFontFromObject(obj)

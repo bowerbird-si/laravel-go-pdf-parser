@@ -19,7 +19,7 @@ func charge(used *int, n, limit int, kind LimitKind) error {
 	return nil
 }
 
-const objectLimit = 1_500_000
+const objectLimit = 1_000_000
 
 func (b *workBudget) cap() int {
 	if b.limit > 0 {

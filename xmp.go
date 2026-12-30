@@ -11,8 +11,10 @@ import (
 // External entities and DTD directives are ignored/rejected (no XXE or billion-laughs expansion).
 // Malformed XML or packets exceeding limits are silently ignored (returning nil) so document
 // parsing does not fail.
-func parseXMPPacket(raw string, cfg Config) map[string]any { return readPacket(raw, cfg, nil) }
-func readPacket(raw string, cfg Config, report *error) map[string]any {
+func parseXMPPacket(raw string, cfg Config) map[string]any {
+	return readPacket(raw, cfg, nil, new(int))
+}
+func readPacket(raw string, cfg Config, report *error, total *int) map[string]any {
 	record := func(kind LimitKind, limit, actual int64) {
 		if report != nil {
 			*report = &LimitError{Kind: kind, Limit: limit, Actual: actual}
@@ -95,6 +97,11 @@ func readPacket(raw string, cfg Config, report *error) map[string]any {
 				record(LimitXMPDepth, int64(maxDepth), int64(len(stack)))
 				return nil
 			}
+			*total++
+			if cfg.MaxTotalXMPNodes > 0 && *total > cfg.MaxTotalXMPNodes {
+				record(LimitTotalXMPNodes, int64(cfg.MaxTotalXMPNodes), int64(*total))
+				return nil
+			}
 			nodeCount++
 			if nodeCount > maxNodes {
 				record(LimitXMPNodes, int64(maxNodes), int64(nodeCount))
@@ -175,6 +182,11 @@ func readPacket(raw string, cfg Config, report *error) map[string]any {
 					}
 					if strings.HasPrefix(aFull, "rdf:") || strings.HasPrefix(aFull, "xml:") || strings.HasPrefix(aFull, "x:") {
 						continue
+					}
+					*total++
+					if cfg.MaxTotalXMPNodes > 0 && *total > cfg.MaxTotalXMPNodes {
+						record(LimitTotalXMPNodes, int64(cfg.MaxTotalXMPNodes), int64(*total))
+						return nil
 					}
 					nodeCount++
 					if nodeCount > maxNodes {
