@@ -64,7 +64,6 @@ type Element struct {
 	*elementExtra
 }
 type elementExtra struct {
-	date   *time.Time
 	arr    []*Element
 	header *Header
 	refObj int
@@ -107,10 +106,8 @@ func (e *Element) String() string {
 		return "false"
 	case ElementKindNumeric:
 		return formatPDFNumber(e.num, e.isInt, e.intVal)
-	case ElementKindName, ElementKindString, ElementKindHexa:
+	case ElementKindName, ElementKindString, ElementKindHexa, ElementKindDate:
 		return e.str
-	case ElementKindDate:
-		return formatISODate(*e.date)
 	case ElementKindXRef:
 		return fmt.Sprintf("#Obj#%d_%d", e.refObj, e.refGen)
 	case ElementKindArray:
@@ -160,10 +157,8 @@ func (e *Element) Content() any {
 			return int(e.intVal)
 		}
 		return e.num
-	case ElementKindName, ElementKindString, ElementKindHexa:
+	case ElementKindName, ElementKindString, ElementKindHexa, ElementKindDate:
 		return e.str
-	case ElementKindDate:
-		return formatISODate(*e.date)
 	case ElementKindXRef:
 		return fmt.Sprintf("%d_%d", e.refObj, e.refGen)
 	case ElementKindArray:
@@ -220,7 +215,8 @@ func (e *Element) Date() (time.Time, bool) {
 	if e == nil || e.kind != ElementKindDate {
 		return time.Time{}, false
 	}
-	return *e.date, true
+	t, err := time.Parse(time.RFC3339, e.str)
+	return t, err == nil
 }
 
 // Array returns the child elements for an array element.
@@ -1090,10 +1086,10 @@ func parseDateElement(data []byte, pos int, doc *Document, ws string) (*Element,
 		return nil, pos, false
 	}
 	return &Element{
-		kind:         ElementKindDate,
-		elementExtra: &elementExtra{date: &t},
-		str:          formatISODate(t),
-		doc:          doc,
+		kind: ElementKindDate,
+
+		str: formatISODate(t),
+		doc: doc,
 	}, next, true
 }
 
@@ -1487,9 +1483,7 @@ func parseValueIterative(data []byte, pos int, doc *Document, ws string, maxDept
 			return nil, pos, false
 		}
 
-		if !counter.value() {
-			return nil, pos, false
-		} // Handle closing delimiters when inside a container.
+		// A container counts at its opening. Each dictionary entry counts at its value.
 		if len(stack) > 0 {
 			top := &stack[len(stack)-1]
 			if top.kind == frameArray && data[pos] == ']' {
@@ -1513,10 +1507,16 @@ func parseValueIterative(data []byte, pos int, doc *Document, ws string, maxDept
 			if top.kind == frameDict && !top.hasKey {
 				// Parse next dictionary key.
 				if nameEl, next, ok := parseName(data, pos, doc, ws); ok {
+					if counter != nil && counter.contentTokens && !counter.value() {
+						return nil, pos, false
+					}
 					top.key = nameEl.str
 					top.hasKey = true
 					pos = next
 					continue
+				}
+				if !counter.value() {
+					return nil, pos, false
 				}
 				// Unexpected token where key expected: bail out cleanly on malformed dictionary.
 				if len(stack) == 1 && pos+1 < len(data) && data[pos] != '>' {
@@ -1531,6 +1531,9 @@ func parseValueIterative(data []byte, pos int, doc *Document, ws string, maxDept
 			}
 		}
 
+		if !counter.value() {
+			return nil, pos, false
+		}
 		b := data[pos]
 		// Opening container '[' or '<<'.
 		if b == '[' {

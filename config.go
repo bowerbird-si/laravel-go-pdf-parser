@@ -38,7 +38,7 @@ const (
 	DefaultMaxXRefEntries = 1_000_000
 
 	// DefaultMaxObjects caps the total number of indirect objects extracted (including from ObjStm).
-	DefaultMaxObjects = 100_000
+	DefaultMaxObjects = 300_000
 
 	// DefaultMaxXRefSections caps the number of /Prev cross-reference sections followed.
 	DefaultMaxXRefSections = 1024
@@ -74,6 +74,8 @@ const (
 type Config struct {
 	// MaxContentReferences limits page content references.
 	MaxContentReferences int
+	// MaxTextDecodeBytes limits input and output across text decoding attempts.
+	MaxTextDecodeBytes int
 	// MaxScanBytes limits content bytes scanned.
 	MaxScanBytes int
 	// MaxInlineBytes limits inline image header and unsuccessful search bytes.
@@ -185,6 +187,7 @@ func DefaultConfig() Config {
 		MaxValues:                   objectLimit,
 		MaxPageTokens:               1_000_000,
 		MaxContentReferences:        1_000_000,
+		MaxTextDecodeBytes:          128 << 20,
 		MaxScanBytes:                268_435_456,
 		MaxInlineBytes:              33_554_432,
 		MaxForms:                    100_000,
@@ -235,6 +238,9 @@ func (c Config) Validate() error {
 	}
 	if c.MaxContentReferences <= 0 {
 		return fmt.Errorf("%w: MaxContentReferences must be positive", ErrInvalidOption)
+	}
+	if c.MaxTextDecodeBytes <= 0 {
+		return fmt.Errorf("%w: MaxTextDecodeBytes must be positive", ErrInvalidOption)
 	}
 	if c.MaxScanBytes <= 0 {
 		return fmt.Errorf("%w: MaxScanBytes must be positive", ErrInvalidOption)
@@ -341,6 +347,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.MaxContentReferences == 0 {
 		c.MaxContentReferences = 1_000_000
+	}
+	if c.MaxTextDecodeBytes == 0 {
+		c.MaxTextDecodeBytes = 128 << 20
 	}
 	if c.MaxScanBytes == 0 {
 		c.MaxScanBytes = 268_435_456
@@ -604,4 +613,9 @@ func WithMaxInlineBytes(limit int) Option {
 // WithMaxForms limits form visits.
 func WithMaxForms(limit int) Option {
 	return optionFunc(func(c *Config) error { c.MaxForms = limit; return nil })
+}
+
+// WithMaxTextDecodeBytes sets the input and output allowance for text decoding.
+func WithMaxTextDecodeBytes(limit int) Option {
+	return optionFunc(func(c *Config) error { c.MaxTextDecodeBytes = limit; return nil })
 }

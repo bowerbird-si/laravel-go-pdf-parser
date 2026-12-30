@@ -94,6 +94,9 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 
 		section := make(map[string]xrefEntry)
 		p := skipWSAndComments(data, off, cfg.PDFWhitespaces)
+		if err := charge(&work.scanned, p-off, 256<<20, LimitXRefScanBytes); err != nil {
+			return nil, err
+		}
 		if p < len(data) && hasKeywordAt(data, p, "xref", cfg.PDFWhitespaces) {
 			secTrailer, prevOffsets, err := parseClassicXRefSection(data, p, cfg, section, &totalXRefEntries)
 			if err != nil {
@@ -191,8 +194,12 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 	})
 
 	// Build raw offset lookup for indirect /Length and /Filter resolution during object decoding.
-	offsetByID := &indirectIndex{offsets: make(map[string]int, len(uncompressed)), values: make(map[string]*Element)}
+	offsetByID := &indirectIndex{ends: make(map[int]int, len(ends)), offsets: make(map[string]int, len(uncompressed)), values: make(map[string]*Element)}
 	for _, e := range uncompressed {
+		if _, exists := offsetByID.ends[e.offset]; exists {
+			continue
+		}
+		offsetByID.ends[e.offset] = ends[e.offset]
 		offsetByID.offsets[fmt.Sprintf("%d_%d", e.objNum, e.genNum)] = e.offset
 	}
 
@@ -461,7 +468,7 @@ func parseClassicXRefSection(data []byte, pos int, cfg Config, entries map[strin
 		}
 	}
 
-	trailerHdr, _, err := parseHeaderBytes(data, p, nil, ws, cfg.MaxNestingDepth, cfg.counter)
+	trailerHdr, trailerEnd, err := parseHeaderBytes(data, p, nil, ws, cfg.MaxNestingDepth, cfg.counter)
 	if limit := cfg.counter.err(); limit != nil {
 		return nil, nil, limit
 	}
@@ -475,6 +482,9 @@ func parseClassicXRefSection(data []byte, pos int, cfg Config, entries map[strin
 	}
 	if xstm, ok := trailerHdr.GetRaw("XRefStm").Int(); ok && xstm >= 0 {
 		prevOffsets = append([]int{xstm}, prevOffsets...)
+	}
+	if err := charge(&cfg.counter.scanned, trailerEnd-pos, 256<<20, LimitXRefScanBytes); err != nil {
+		return nil, nil, err
 	}
 	return trailerHdr, prevOffsets, nil
 }
@@ -664,6 +674,7 @@ func parseIndirectObjectAt(all []byte, offset, end int, cfg Config, budget *byte
 	// Resolve /Length (direct or indirect with cycle guard).
 	streamLen := resolveIndirectInt(all, hdr.GetRaw("Length"), cfg, offsetByID, map[string]struct{}{}, depth)
 
+	scanEnd := len(data)
 	var rawStream []byte
 	if streamLen >= 0 && streamLen <= len(data)-p {
 		// Verify endstream follows (allowing optional EOL whitespace).
@@ -675,8 +686,11 @@ func parseIndirectObjectAt(all []byte, offset, end int, cfg Config, budget *byte
 		if check < len(data) && data[check] == '\n' {
 			check++
 		}
-		check = skipWSAndComments(data, check, ws)
+		for check < len(data) && check-after < 8 && isWSByte(data[check], ws) {
+			check++
+		}
 		if hasKeywordAt(data, check, "endstream", ws) {
+			scanEnd = check + 9
 			rawStream = data[p : p+streamLen]
 		}
 	}
@@ -685,6 +699,7 @@ func parseIndirectObjectAt(all []byte, offset, end int, cfg Config, budget *byte
 		if endIdx < 0 {
 			rawStream = data[p:]
 		} else {
+			scanEnd = p + endIdx + 9
 			slice := data[p : p+endIdx]
 			if streamLen >= 0 && streamLen <= len(slice) {
 				slice = slice[:streamLen]
@@ -700,11 +715,17 @@ func parseIndirectObjectAt(all []byte, offset, end int, cfg Config, budget *byte
 		}
 	}
 
+	if offsetByID == nil && cfg.counter != nil {
+		if err := charge(&cfg.counter.scanned, scanEnd-offset, 256<<20, LimitXRefScanBytes); err != nil {
+			return nil, parsedStream{}, err
+		}
+	}
 	stream, err := decodeStreamFilters(all, hdr, rawStream, cfg, budget, offsetByID, depth)
 	return hdr, stream, err
 }
 
 type indirectIndex struct {
+	ends    map[int]int
 	offsets map[string]int
 	values  map[string]*Element
 }
@@ -746,11 +767,12 @@ func resolveIndirectElement(data []byte, el *Element, cfg Config, offsetByID *in
 	visited[id] = struct{}{}
 	defer delete(visited, id)
 
-	_, _, afterObj, ok := parseObjHeader(data, off, cfg.PDFWhitespaces)
+	bounded := data[:offsetByID.ends[off]]
+	_, _, afterObj, ok := parseObjHeader(bounded, off, cfg.PDFWhitespaces)
 	if !ok {
 		return missingElement
 	}
-	resolved, _, ok := parseValueIterative(data, afterObj, nil, cfg.PDFWhitespaces, cfg.MaxNestingDepth, false, cfg.counter)
+	resolved, _, ok := parseValueIterative(bounded, afterObj, nil, cfg.PDFWhitespaces, cfg.MaxNestingDepth, false, cfg.counter)
 	if !ok {
 		return missingElement
 	}

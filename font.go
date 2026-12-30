@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -22,6 +23,7 @@ type Font struct {
 	encodingName string
 	initialized  bool
 	widths       []*Element
+	widthIndex   func() widthIndex
 }
 
 func newFontFromObject(obj *Object) *Font {
@@ -40,6 +42,7 @@ func (f *Font) initWithMaps(mapsByID map[string]*cmapTable) {
 		return
 	}
 	f.initialized = true
+	f.widthIndex = sync.OnceValue(f.buildWidthIndex)
 	if f.Object == nil || f.header == nil {
 		return
 	}
@@ -220,6 +223,7 @@ func (f *Font) SetTable(table map[uint32]string) {
 	for k, v := range table {
 		cp[k] = v
 	}
+	f.widthIndex = sync.OnceValue(f.buildWidthIndex)
 	f.table = cp
 	f.ranges = nil
 	f.hasToUnicode = len(cp) > 0
@@ -287,6 +291,26 @@ func (x *extraction) result(s string) (string, error) {
 	return s, nil
 }
 func (f *Font) decodeContent(raw []byte, x *extraction) string {
+	if x.decodeLimit == 0 {
+		x.decodeLimit = 128 << 20
+	}
+	if x.failure != nil {
+		return ""
+	}
+	x.failure = charge(&x.decoded, len(raw), x.decodeLimit, LimitTextDecodeBytes)
+	if x.failure != nil {
+		return ""
+	}
+	s := f.decodeBytes(raw, x)
+	if x.failure == nil {
+		x.failure = charge(&x.decoded, len(s), x.decodeLimit, LimitTextDecodeBytes)
+	}
+	if x.failure != nil {
+		return ""
+	}
+	return s
+}
+func (f *Font) decodeBytes(raw []byte, x *extraction) string {
 	if len(raw) == 0 {
 		return ""
 	}
@@ -494,39 +518,8 @@ func (f *Font) CalculateTextWidth(text string) (*float64, []string) {
 		return nil, missing
 	}
 
-	// Invert translation table (UTF-8 string -> character code).
-	reverse := make(map[string]int)
-	if f.table != nil {
-		for code, str := range f.table {
-			if _, exists := reverse[str]; !exists {
-				reverse[str] = int(code)
-			}
-		}
-	} else if f.encodingObj != nil {
-		for c := range 256 {
-			if r, ok := f.encodingObj.TranslateChar(c); ok {
-				s := string(r)
-				if _, exists := reverse[s]; !exists {
-					reverse[s] = c
-				}
-			}
-		}
-	} else {
-		for c := range 256 {
-			s := string(winAnsiTable[c])
-			if _, exists := reverse[s]; !exists {
-				reverse[s] = c
-			}
-		}
-	}
-
-	spans := make([]codeRange, 0, len(f.ranges))
-	for _, span := range f.ranges {
-		if span.prefix == "" {
-			spans = append(spans, codeRange{lo: span.base, hi: span.base + (span.hi - span.lo), base: span.lo})
-		}
-	}
-	spans = normalizeRanges(spans)
+	index := f.widthIndex()
+	reverse, spans := index.reverse, index.spans
 	var total float64
 	foundAny := false
 	for _, r := range text {
@@ -719,4 +712,46 @@ func Uchr(code float64) string {
 		return "?"
 	}
 	return string(r)
+}
+
+type widthIndex struct {
+	reverse map[string]int
+	spans   []codeRange
+}
+
+func (f *Font) buildWidthIndex() widthIndex {
+	// Invert translation table (UTF-8 string -> character code).
+	reverse := make(map[string]int)
+	if f.table != nil {
+		for code, str := range f.table {
+			if _, exists := reverse[str]; !exists {
+				reverse[str] = int(code)
+			}
+		}
+	} else if f.encodingObj != nil {
+		for c := range 256 {
+			if r, ok := f.encodingObj.TranslateChar(c); ok {
+				s := string(r)
+				if _, exists := reverse[s]; !exists {
+					reverse[s] = c
+				}
+			}
+		}
+	} else {
+		for c := range 256 {
+			s := string(winAnsiTable[c])
+			if _, exists := reverse[s]; !exists {
+				reverse[s] = c
+			}
+		}
+	}
+
+	spans := make([]codeRange, 0, len(f.ranges))
+	for _, span := range f.ranges {
+		if span.prefix == "" {
+			spans = append(spans, codeRange{lo: span.base, hi: span.base + (span.hi - span.lo), base: span.lo})
+		}
+	}
+	spans = normalizeRanges(spans)
+	return widthIndex{reverse, spans}
 }

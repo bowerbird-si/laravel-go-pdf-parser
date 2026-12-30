@@ -164,3 +164,36 @@ func TestRangeWidths(t *testing.T) {
 		t.Fatal(width, missing)
 	}
 }
+
+func TestIndirectValueBoundary(t *testing.T) {
+	data := []byte(" 5 0 obj    8")
+	index := &indirectIndex{offsets: map[string]int{"5_0": 1}, ends: map[int]int{1: len(data) - 1}, values: map[string]*Element{}}
+	h, e := ParseHeader("<< /Length 5 0 R >>", nil, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if n := resolveIndirectInt(data, h.GetRaw("Length"), DefaultConfig(), index, map[string]struct{}{}, 0); n != -1 {
+		t.Fatal(n)
+	}
+}
+func TestDateAccess(t *testing.T) {
+	el, ok := ParseElementDate("(D:20260102123000+02'30')", nil, nil)
+	if !ok {
+		t.Fatal("date")
+	}
+	for range 2 {
+		d, ok := el.Date()
+		if !ok || d.Format("2006-01-02T15:04:05-07:00") != el.String() {
+			t.Fatal(el)
+		}
+	}
+}
+func TestSectionAllowance(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.counter = &workBudget{scanned: (256 << 20) - 1}
+	_, _, err := parseClassicXRefSection([]byte("xref\n0 1\n0000000000 65535 f \ntrailer\n<< /Size 1 >>"), 0, cfg, map[string]xrefEntry{}, new(int))
+	var limit *LimitError
+	if !errors.As(err, &limit) || limit.Kind != LimitXRefScanBytes {
+		t.Fatal(err)
+	}
+}

@@ -44,6 +44,7 @@ type Document struct {
 	dictionary  map[string]TypeIndex
 	xmp         map[string]any
 	details     map[string]any
+	firstFont   *Font
 	inited      bool
 }
 
@@ -204,6 +205,8 @@ func (d *Document) Init() {
 		}
 	}
 	d.details = d.buildDetails()
+	d.inited = false
+	d.firstFont = d.FirstFont()
 	d.inited = true
 }
 
@@ -313,6 +316,9 @@ func (d *Document) Fonts() map[string]*Font {
 // FirstFont returns the first font object in document order, or nil when none exist.
 // PHP equivalent: Document::getFirstFont().
 func (d *Document) FirstFont() *Font {
+	if d != nil && d.inited {
+		return d.firstFont
+	}
 	if d == nil {
 		return nil
 	}
@@ -418,7 +424,7 @@ func (d *Document) checkedPages(pages []*Page) ([]*Page, error) {
 	if d.cfg.MaxPages > 0 && len(pages) > d.cfg.MaxPages {
 		return nil, &LimitError{Kind: LimitPages, Limit: int64(d.cfg.MaxPages), Actual: int64(len(pages))}
 	}
-	if d.cfg.MaxTotalDecodedBytes > 0 {
+	{
 		var work workBudget
 		for _, page := range pages {
 			budget := &byteBudget{limit: d.cfg.MaxTotalDecodedBytes}
@@ -534,7 +540,7 @@ func (d *Document) Text(pageLimit ...int) (string, error) {
 			return "", x.failure
 		}
 
-		if err := charge(&tokens, x.tokens.values, d.cfg.MaxTotalTokens, LimitValues); err != nil {
+		if err := charge(&tokens, x.tokens.values, d.cfg.MaxTotalTokens, LimitTotalTokens); err != nil {
 			return "", err
 		}
 		t := strings.Trim(raw, " \t\n\r\x00\x0B")

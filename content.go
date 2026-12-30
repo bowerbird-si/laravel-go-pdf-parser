@@ -94,6 +94,7 @@ func parseContentStreamCommands(stream []byte, keepAll bool) []Command {
 	return cmds
 }
 func tokenize(stream []byte, keepAll bool, counter *workBudget) ([]Command, error) {
+	counter.contentTokens = true
 	if counter.limit == 0 {
 		counter.limit = 1_000_000
 	}
@@ -140,7 +141,7 @@ scanCommands:
 			if !keepAll && !inText && pending == len(operands) && pathSegment(stream[pos:], pending) {
 				pending = 0
 			}
-			if err := charge(&counter.values, 1+pending, counter.cap(), LimitValues); err != nil {
+			if err := charge(&counter.values, 1+pending, counter.cap(), LimitPageTokens); err != nil {
 				return nil, err
 			}
 			pending = 0
@@ -157,8 +158,8 @@ scanCommands:
 
 		case b == '<' && pos+1 < n && stream[pos+1] == '<':
 			hdr, next, err := parseHeaderBytes(stream, pos, nil, ws, DefaultMaxNestingDepth, counter)
-			if e := counter.err(); e != nil {
-				return nil, e
+			if counter.values > counter.cap() {
+				return nil, &LimitError{Kind: LimitPageTokens, Limit: int64(counter.cap()), Actual: int64(counter.values)}
 			}
 			if err != nil {
 				break scanCommands
@@ -178,7 +179,7 @@ scanCommands:
 		case b == '[':
 			arrTok, next := scanContentArray(stream, pos, ws, counter)
 			if counter.values > counter.cap() {
-				return nil, &LimitError{Kind: LimitValues, Limit: int64(counter.cap()), Actual: int64(counter.values)}
+				return nil, &LimitError{Kind: LimitPageTokens, Limit: int64(counter.cap()), Actual: int64(counter.values)}
 			}
 			operands = append(operands, arrTok)
 			pos = next
@@ -240,7 +241,7 @@ scanCommands:
 		}
 	}
 
-	if err := charge(&counter.values, pending, counter.cap(), LimitValues); err != nil {
+	if err := charge(&counter.values, pending, counter.cap(), LimitPageTokens); err != nil {
 		return nil, err
 	}
 	return commands, nil
@@ -791,7 +792,7 @@ func extractCommands(commands []Command, resourceObj *Object, page *Page, withWh
 				if alt == nil || alt == currentFont {
 					continue
 				}
-				if err := charge(&x.tokens.values, 1, x.tokens.cap(), LimitValues); err != nil {
+				if err := charge(&x.tokens.values, 1, x.tokens.cap(), LimitPageTokens); err != nil {
 					x.failure = err
 					return ""
 				}
@@ -916,7 +917,9 @@ func extractCommands(commands []Command, resourceObj *Object, page *Page, withWh
 		case "BMC":
 			tag := strings.TrimSpace(cmd.Content)
 			if tag == "ReversedChars" {
-				// Flush any existing reversed buffer cleanly.
+				for _, frag := range revBuf {
+					outParts = append(outParts, reverseRunes(frag))
+				}
 				revBuf = revBuf[:0]
 				reversed++
 				mcStack = append(mcStack, mcEntry{kind: mcReversedChars})
@@ -979,11 +982,19 @@ func extractCommands(commands []Command, resourceObj *Object, page *Page, withWh
 			if withWhitespace {
 				xText := extractTextFromStream(xobj.content, xobj, page, true, visited, depth+1, x)
 				if xText != " " && xText != "" {
-					outParts = append(outParts, strings.TrimRight(xText, " "))
+					if inReversed() {
+						revBuf = append(revBuf, strings.TrimRight(xText, " "))
+					} else {
+						outParts = append(outParts, strings.TrimRight(xText, " "))
+					}
 				}
 			} else {
 				xParts := extractTextPartsFromStream(xobj.content, xobj, page, false, visited, depth+1, x)
-				outParts = append(outParts, xParts...)
+				if inReversed() {
+					revBuf = append(revBuf, xParts...)
+				} else {
+					outParts = append(outParts, xParts...)
+				}
 			}
 		}
 	}

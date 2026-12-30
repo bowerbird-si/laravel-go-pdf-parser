@@ -64,7 +64,7 @@ type LimitKind string
 // LimitFilters caps the number of filter stages.
 const LimitFilters LimitKind = "max_filters"
 
-// LimitValues counts document and content tokens.
+// LimitValues counts parsed object values.
 const LimitValues LimitKind = "max_values"
 
 // LimitTextBytes counts UTF-8 output.
@@ -145,3 +145,15 @@ const LimitScanBytes LimitKind = "max_scan_bytes"
 
 // LimitInlineBytes counts inline image header and unsuccessful search bytes.
 const LimitInlineBytes LimitKind = "max_inline_bytes"
+
+// LimitTextDecodeBytes identifies the text decode bytes limit.
+const LimitTextDecodeBytes LimitKind = "max_text_decode_bytes"
+
+// LimitPageTokens identifies the page tokens limit.
+const LimitPageTokens LimitKind = "max_page_tokens"
+
+// LimitTotalTokens identifies the total tokens limit.
+const LimitTotalTokens LimitKind = "max_total_tokens"
+
+// LimitXRefScanBytes identifies the xref scan bytes limit.
+const LimitXRefScanBytes LimitKind = "max_xref_scan_bytes"

@@ -774,7 +774,7 @@ func TestPageWorkOptions(t *testing.T) {
 		{"BT ET", pdfparser.WithMaxScanBytes(6), pdfparser.LimitScanBytes},
 		{"BI /W 1 /H 1 ID x EI", pdfparser.WithMaxInlineBytes(15), pdfparser.LimitInlineBytes},
 		{"/X Do", pdfparser.WithMaxForms(1), pdfparser.LimitForms},
-		{"BT /F1 10 Tf (\\001) Tj ET", pdfparser.WithMaxPageTokens(7), pdfparser.LimitValues},
+		{"BT /F1 10 Tf (\\001) Tj ET", pdfparser.WithMaxPageTokens(7), pdfparser.LimitPageTokens},
 	} {
 		d, e := pdfparser.ParseBytes(build(tc.data), tc.opt)
 		if e == nil {
@@ -792,6 +792,38 @@ func TestPageWorkOptions(t *testing.T) {
 		}
 		if got, e := d.Text(); e != nil || got != "AB\n\nAB" {
 			t.Fatal(got, e)
+		}
+	}
+}
+
+func TestTextDecodingOptions(t *testing.T) {
+	for _, tc := range []struct{ ops, want string }{
+		{"BT /F1 12 Tf (AB) Tj ET", "xy"},
+		{"/ReversedChars BMC BT (abc) Tj ET /ReversedChars BMC BT (def) Tj ET EMC EMC", "cbafed"},
+		{"/ReversedChars BMC BT (abc) Tj ET", "cba"},
+		{"/ReversedChars BMC BT (abc) Tj ET /X Do EMC", "cbafed"},
+	} {
+		data := buildMinimalTestPDF(map[int]string{
+			1: "<< /Type /Catalog /Pages 2 0 R >>", 2: "<< /Type /Pages /Kids [3 0 R 3 0 R] /Count 2 >>",
+			3: "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> /XObject << /X 8 0 R >> >> /Contents 4 0 R >>",
+			4: makeStreamObj("", []byte(tc.ops)), 5: "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding 6 0 R >>",
+			6: "<< /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences 7 0 R >>", 7: "[65 /x /y]", 8: makeStreamObj("/Type /XObject /Subtype /Form", []byte("BT (def) Tj ET")),
+		}, map[string]string{"Root": "1 0 R"})
+		d, e := pdfparser.ParseBytes(data)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if s, e := d.Text(); e != nil || s != tc.want+"\n\n"+tc.want {
+			t.Errorf("%s: %q %v", tc.ops, s, e)
+		}
+		d, e = pdfparser.ParseBytes(data, pdfparser.WithMaxTextDecodeBytes(4))
+		if e != nil {
+			t.Fatal(e)
+		}
+		_, e = d.Text()
+		var limit *pdfparser.LimitError
+		if !errors.As(e, &limit) || limit.Kind != pdfparser.LimitTextDecodeBytes {
+			t.Errorf("%s: %v", tc.ops, e)
 		}
 	}
 }
