@@ -27,6 +27,7 @@ type Document struct {
 	pages       []*Page
 	pageNumbers map[string]int
 	encCache    map[string]*Encoding
+	formKeys    map[*Header]*Header
 	forms       map[*Header][]*Object
 	fontSets    map[*Header]fontSet
 	xSets       map[*Header]map[string]*Object
@@ -176,6 +177,7 @@ func (d *Document) Init() {
 	}
 
 	d.fontSets = make(map[*Header]fontSet)
+	d.formKeys = map[*Header]*Header{}
 	d.forms = make(map[*Header][]*Object)
 	d.xSets = make(map[*Header]map[string]*Object)
 	for _, obj := range d.objects {
@@ -523,13 +525,16 @@ func (d *Document) Text(pageLimit ...int) (string, error) {
 
 	var total, tokens int
 	var texts []string
+	x := newExtraction(d)
 	for _, pg := range pages {
-		x := &extraction{output: total}
+		x.output = total
+		x.tokens.values = 0
 		raw := pg.text(x)
 		if x.failure != nil {
 			return "", x.failure
 		}
-		if err := charge(&tokens, x.tokens.values, 32_000_000, LimitValues); err != nil {
+
+		if err := charge(&tokens, x.tokens.values, d.cfg.MaxTotalTokens, LimitValues); err != nil {
 			return "", err
 		}
 		t := strings.Trim(raw, " \t\n\r\x00\x0B")

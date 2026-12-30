@@ -94,6 +94,12 @@ func parseContentStreamCommands(stream []byte, keepAll bool) []Command {
 	return cmds
 }
 func tokenize(stream []byte, keepAll bool, counter *workBudget) ([]Command, error) {
+	if counter.limit == 0 {
+		counter.limit = 1_000_000
+	}
+	if err := charge(&counter.scanned, len(stream), 256<<20, LimitValues); err != nil {
+		return nil, err
+	}
 	if len(stream) == 0 || isBinaryContentStream(stream) {
 		return nil, nil
 	}
@@ -102,6 +108,7 @@ func tokenize(stream []byte, keepAll bool, counter *workBudget) ([]Command, erro
 		commands []Command
 		operands []csToken
 		inText   bool
+		pending  int
 	)
 
 	n := len(stream)
@@ -115,10 +122,20 @@ scanCommands:
 			break
 		}
 
-		if err := charge(&counter.values, 1, 1_000_000, LimitValues); err != nil {
-			return nil, err
-		}
+		// Hold at most one path segment's coordinates until its operator is known.
 		b := stream[pos]
+		numeric := b == '+' || b == '-' || b == '.' || (b >= '0' && b <= '9')
+		if !keepAll && !inText && numeric && pending < 6 {
+			pending++
+		} else {
+			if !keepAll && !inText && pending == len(operands) && pathSegment(stream[pos:], pending) {
+				pending = 0
+			}
+			if err := charge(&counter.values, 1+pending, counter.cap(), LimitValues); err != nil {
+				return nil, err
+			}
+			pending = 0
+		}
 		switch {
 		case b == '(':
 			rawBody, next, ok := scanLiteralStringBounds(stream, pos)
@@ -130,7 +147,10 @@ scanCommands:
 			pos = next
 
 		case b == '<' && pos+1 < n && stream[pos+1] == '<':
-			hdr, next, err := parseHeaderBytes(stream, pos, nil, ws, DefaultMaxNestingDepth)
+			hdr, next, err := parseHeaderBytes(stream, pos, nil, ws, DefaultMaxNestingDepth, counter)
+			if e := counter.err(); e != nil {
+				return nil, e
+			}
 			if err != nil {
 				break scanCommands
 			}
@@ -140,7 +160,7 @@ scanCommands:
 		case b == '<':
 			end := bytes.IndexByte(stream[pos+1:], '>')
 			if end < 0 {
-				pos++
+				pos = n
 				continue
 			}
 			operands = append(operands, csToken{kind: csTokHex, text: string(stream[pos+1 : pos+1+end])})
@@ -148,8 +168,8 @@ scanCommands:
 
 		case b == '[':
 			arrTok, next := scanContentArray(stream, pos, ws, counter)
-			if counter.values > 1_000_000 {
-				return nil, &LimitError{Kind: LimitValues, Limit: 1_000_000, Actual: int64(counter.values)}
+			if counter.values > counter.cap() {
+				return nil, &LimitError{Kind: LimitValues, Limit: int64(counter.cap()), Actual: int64(counter.values)}
 			}
 			operands = append(operands, arrTok)
 			pos = next
@@ -175,10 +195,12 @@ scanCommands:
 
 			// Check for inline image operator BI (SPEC §3.6 page.inline_images).
 			if word == "BI" {
-				if err := charge(&counter.text, min(n-pos, 4096), 32<<20, LimitValues); err != nil {
+				var read int
+				afterEI, ok := skipInlineImage(stream, pos, ws, &read)
+				if err := charge(&counter.text, read, 32<<20, LimitValues); err != nil {
 					return nil, err
 				}
-				if afterEI, ok := skipInlineImage(stream, pos, ws); ok {
+				if ok {
 					operands = operands[:0]
 					pos = afterEI
 					continue
@@ -209,7 +231,28 @@ scanCommands:
 		}
 	}
 
+	if err := charge(&counter.values, pending, counter.cap(), LimitValues); err != nil {
+		return nil, err
+	}
 	return commands, nil
+}
+func pathSegment(data []byte, n int) bool {
+	end := 1
+	if len(data) >= 2 && data[0] == 'r' && data[1] == 'e' {
+		end = 2
+	}
+	if end < len(data) && !isWSByte(data[end], DefaultPDFWhitespaces) && !isPDFDelimiter(data[end]) {
+		return false
+	}
+	switch string(data[:end]) {
+	case "m", "l":
+		return n == 2
+	case "v", "y", "re":
+		return n == 4
+	case "c":
+		return n == 6
+	}
+	return false
 }
 
 func isOutsideBTOperator(op string) bool {
@@ -253,7 +296,7 @@ func scanContentArray(stream []byte, pos int, ws string, counter *workBudget) (c
 
 	for pos < n && depth > 0 {
 		counter.values++
-		if counter.values > 1_000_000 {
+		if counter.values > counter.cap() {
 			return csToken{}, n
 		}
 		pos = skipWSAndComments(stream, pos, ws)
@@ -283,7 +326,7 @@ func scanContentArray(stream []byte, pos int, ws string, counter *workBudget) (c
 			}
 			end := bytes.IndexByte(stream[pos+1:], '>')
 			if end < 0 {
-				pos++
+				pos = n
 				continue
 			}
 			items = append(items, TextCommand{Type: "<", Content: string(stream[pos+1 : pos+1+end])})
@@ -322,10 +365,14 @@ func scanContentArray(stream []byte, pos int, ws string, counter *workBudget) (c
 
 // skipInlineImage checks if pos (right after "BI") begins a valid inline image
 // containing width (/W or /Width), height (/H or /Height), ID, image data, and EI.
-func skipInlineImage(stream []byte, pos int, ws string) (int, bool) {
+func skipInlineImage(stream []byte, pos int, ws string, read *int) (end int, ok bool) {
 	n := len(stream)
 	p := pos
 	maxDictEnd := min(n, pos+4096)
+	full := stream
+	stream = stream[:maxDictEnd]
+	n = maxDictEnd
+	defer func() { *read = max(p, end) - pos }()
 	hasW := false
 	hasH := false
 	foundID := false
@@ -355,6 +402,7 @@ func skipInlineImage(stream []byte, pos int, ws string) (int, bool) {
 				p = next
 				continue
 			}
+			p = n
 			return pos, false
 		}
 		if b == '[' {
@@ -368,6 +416,7 @@ func skipInlineImage(stream []byte, pos int, ws string) (int, bool) {
 		if b == '<' {
 			end := bytes.IndexByte(stream[p+1:], '>')
 			if end < 0 {
+				p = n
 				return pos, false
 			}
 			p = p + 1 + end + 1
@@ -395,6 +444,8 @@ func skipInlineImage(stream []byte, pos int, ws string) (int, bool) {
 		return pos, false
 	}
 
+	stream = full
+	n = len(full)
 	// Skip single whitespace byte following ID (ISO 32000-1 §8.9.7).
 	if p < n && (stream[p] == ' ' || stream[p] == '\n' || stream[p] == '\r' || stream[p] == '\t') {
 		if stream[p] == '\r' && p+1 < n && stream[p+1] == '\n' {
@@ -901,6 +952,10 @@ func extractCommands(commands []Command, resourceObj *Object, page *Page, withWh
 					continue
 				}
 				visited[xobj.id] = struct{}{}
+			}
+			if err := charge(&x.tokens.forms, 1, 100_000, LimitForms); err != nil {
+				x.failure = err
+				return nil
 			}
 			if withWhitespace {
 				xText := extractTextFromStream(xobj.content, xobj, page, true, visited, depth+1, x)

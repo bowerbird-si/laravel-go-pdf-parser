@@ -724,3 +724,35 @@ func TestMarkedPosition(t *testing.T) {
 		t.Fatalf("entries %v, %v", entries, err)
 	}
 }
+
+func TestDocumentTextOptions(t *testing.T) {
+	pdf := buildMinimalTestPDF(map[int]string{
+		1: "<< /Type /Catalog /Pages 2 0 R >>",
+		2: "<< /Type /Pages /Kids [3 0 R 3 0 R] /Count 2 >>",
+		3: "<< /Type /Page /Parent 2 0 R /Resources << /XObject 6 0 R >> /Contents 4 0 R >>",
+		4: makeStreamObj("", []byte("/X Do /Y Do")),
+		5: makeStreamObj("/Type /XObject /Subtype /Form", []byte("BT (A) Tj ET")),
+		6: "<< /X 5 0 R /Y 5 0 R >>",
+	}, map[string]string{"Root": "1 0 R", "Encrypt": "null"})
+	if _, err := pdfparser.ParseBytes(pdf, pdfparser.WithMaxValues(1)); !errors.Is(err, pdfparser.ErrLimitExceeded) {
+		t.Fatal(err)
+	}
+	for _, opt := range []pdfparser.Option{pdfparser.WithMaxTotalTokens(8), pdfparser.WithMaxPageTokens(7)} {
+		doc, err := pdfparser.ParseBytes(pdf, opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := doc.Text(); !errors.Is(err, pdfparser.ErrLimitExceeded) {
+			t.Fatal(err)
+		}
+	}
+	doc, err := pdfparser.ParseBytes(pdf, pdfparser.WithMaxTotalTokens(16))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if s, err := doc.Text(); err != nil || s != "A\n\nA" {
+			t.Fatal(s, err)
+		}
+	}
+}

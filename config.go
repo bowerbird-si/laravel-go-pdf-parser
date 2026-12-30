@@ -72,7 +72,13 @@ const (
 // Start from [DefaultConfig] or configure a [Parser] with functional [Option] values.
 // PHP equivalent: Smalot\PdfParser\Config and Parser::__construct($cfg, $config).
 type Config struct {
-	counter *workBudget
+	// MaxTotalTokens limits content tokens per document text call.
+	MaxTotalTokens int
+	// MaxPageTokens limits content tokens per page.
+	MaxPageTokens int
+	// MaxValues limits object values during parsing.
+	MaxValues int
+	counter   *workBudget
 	// DefaultConfig distinguishes an explicit zero byte cap from an omitted limit.
 	initialized bool
 
@@ -168,6 +174,9 @@ func DefaultConfig() Config {
 		MaxXRefSections:             DefaultMaxXRefSections,
 		MaxIndirectionDepth:         DefaultMaxIndirectionDepth,
 		MaxPageTreeDepth:            DefaultMaxPageTreeDepth,
+		MaxValues:                   objectLimit,
+		MaxPageTokens:               1_000_000,
+		MaxTotalTokens:              32_000_000,
 		MaxPages:                    DefaultMaxPages,
 		MaxBFRangeSpan:              DefaultMaxBFRangeSpan,
 		MaxCMapEntries:              DefaultMaxCMapEntries,
@@ -205,6 +214,15 @@ func (c Config) Validate() error {
 	}
 	if c.MaxPageTreeDepth <= 0 {
 		return fmt.Errorf("%w: max_page_tree_depth must be positive", ErrInvalidOption)
+	}
+	if c.MaxValues <= 0 {
+		return fmt.Errorf("%w: MaxValues must be positive", ErrInvalidOption)
+	}
+	if c.MaxPageTokens <= 0 {
+		return fmt.Errorf("%w: MaxPageTokens must be positive", ErrInvalidOption)
+	}
+	if c.MaxTotalTokens <= 0 {
+		return fmt.Errorf("%w: MaxTotalTokens must be positive", ErrInvalidOption)
 	}
 	if c.MaxPages <= 0 {
 		return fmt.Errorf("%w: max_pages must be positive", ErrInvalidOption)
@@ -290,6 +308,15 @@ func (c Config) withDefaults() Config {
 	}
 	if c.MaxPageTreeDepth == 0 {
 		c.MaxPageTreeDepth = DefaultMaxPageTreeDepth
+	}
+	if c.MaxValues == 0 {
+		c.MaxValues = objectLimit
+	}
+	if c.MaxPageTokens == 0 {
+		c.MaxPageTokens = 1_000_000
+	}
+	if c.MaxTotalTokens == 0 {
+		c.MaxTotalTokens = 32_000_000
 	}
 	if c.MaxPages == 0 {
 		c.MaxPages = DefaultMaxPages
@@ -506,4 +533,19 @@ func WithMaxXMPNodes(limit int) Option {
 // PHP equivalent: no document-wide page count limit.
 func WithMaxPages(limit int) Option {
 	return optionFunc(func(c *Config) error { c.MaxPages = limit; return nil })
+}
+
+// WithMaxValues sets the MaxValues allowance.
+func WithMaxValues(limit int) Option {
+	return optionFunc(func(c *Config) error { c.MaxValues = limit; return nil })
+}
+
+// WithMaxPageTokens sets the MaxPageTokens allowance.
+func WithMaxPageTokens(limit int) Option {
+	return optionFunc(func(c *Config) error { c.MaxPageTokens = limit; return nil })
+}
+
+// WithMaxTotalTokens sets the MaxTotalTokens allowance.
+func WithMaxTotalTokens(limit int) Option {
+	return optionFunc(func(c *Config) error { c.MaxTotalTokens = limit; return nil })
 }

@@ -3,6 +3,7 @@ package pdfparser
 import (
 	"encoding/hex"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -39,7 +40,7 @@ func (f *Font) initWithMaps(mapsByID map[string]*cmapTable) {
 		return
 	}
 	f.initialized = true
-	if f.header == nil {
+	if f.Object == nil || f.header == nil {
 		return
 	}
 
@@ -152,7 +153,7 @@ func (f *Font) initWithMaps(mapsByID map[string]*cmapTable) {
 // Name returns the font's /BaseFont name or "[Unknown]" if absent.
 // PHP equivalent: Font::getName().
 func (f *Font) Name() string {
-	if f == nil || f.header == nil || !f.header.Has("BaseFont") {
+	if f == nil || f.Object == nil || f.header == nil || !f.header.Has("BaseFont") {
 		return "[Unknown]"
 	}
 	if s := f.header.GetRaw("BaseFont").String(); s != "" {
@@ -164,7 +165,7 @@ func (f *Font) Name() string {
 // Type returns the font's /Subtype (e.g., "Type1", "TrueType", "Type0").
 // PHP equivalent: Font::getType().
 func (f *Font) Type() string {
-	if f == nil || f.header == nil {
+	if f == nil || f.Object == nil || f.header == nil {
 		return ""
 	}
 	return f.header.GetRaw("Subtype").String()
@@ -198,7 +199,7 @@ func (f *Font) detailsWithVisited(deep bool, visited map[string]struct{}, depth 
 	if !f.initialized {
 		f.Init()
 	}
-	if f.header != nil {
+	if f.Object != nil && f.header != nil {
 		for k, v := range f.header.detailsWithVisited(deep, visited, depth) {
 			out[k] = v
 		}
@@ -228,7 +229,8 @@ func (f *Font) lookup(code uint32) (string, bool) {
 	if v, ok := f.table[code]; ok {
 		return v, true
 	}
-	for i := len(f.ranges) - 1; i >= 0; i-- {
+	i := sort.Search(len(f.ranges), func(i int) bool { return f.ranges[i].hi >= code })
+	if i < len(f.ranges) {
 		r := f.ranges[i]
 		if code >= r.lo && code <= r.hi {
 			return r.prefix + Uchr(float64(r.base+code-r.lo)), true
@@ -271,7 +273,19 @@ func (f *Font) TranslateChar(char []byte, useDefault bool) string {
 
 // DecodeContent decodes a raw PDF byte string (after literal/hex unescaping) to UTF-8.
 // PHP equivalent: Font::decodeContent($text).
-func (f *Font) DecodeContent(raw []byte) string { return f.decodeContent(raw, new(extraction)) }
+func (f *Font) DecodeContent(raw []byte) (string, error) {
+	x := new(extraction)
+	return x.result(f.decodeContent(raw, x))
+}
+func (x *extraction) result(s string) (string, error) {
+	if x.failure != nil {
+		return "", x.failure
+	}
+	if len(s) > 16<<20 {
+		return "", &LimitError{Kind: LimitTextBytes, Limit: 16 << 20, Actual: int64(len(s))}
+	}
+	return s, nil
+}
 func (f *Font) decodeContent(raw []byte, x *extraction) string {
 	if len(raw) == 0 {
 		return ""
@@ -291,7 +305,7 @@ func (f *Font) decodeContent(raw []byte, x *extraction) string {
 		if step <= 0 {
 			step = 1
 		}
-		hasDescendants := f.header != nil && f.header.Has("DescendantFonts")
+		hasDescendants := f.Object != nil && f.header != nil && f.header.Has("DescendantFonts")
 		var sb strings.Builder
 		for i := 0; i < len(raw); i += step {
 			end := i + step
@@ -347,15 +361,16 @@ type TextCommand struct {
 // DecodeText decodes an array of Tj/TJ string and kerning-number operands into UTF-8 text,
 // applying the TJ word-spacing heuristic using Config.FontSpaceLimit.
 // PHP equivalent: Font::decodeText($commands, $fontFactor = 4).
-func (f *Font) DecodeText(commands []TextCommand, fontFactor float64) string {
-	return f.decodeText(commands, fontFactor, new(extraction))
+func (f *Font) DecodeText(commands []TextCommand, fontFactor float64) (string, error) {
+	x := new(extraction)
+	return x.result(f.decodeText(commands, fontFactor, x))
 }
 func (f *Font) decodeText(commands []TextCommand, fontFactor float64, x *extraction) string {
 	if fontFactor == 0 {
 		fontFactor = 4
 	}
 	spaceLimit := DefaultFontSpaceLimit
-	if f != nil && f.doc != nil {
+	if f != nil && f.Object != nil && f.doc != nil {
 		spaceLimit = f.doc.cfg.FontSpaceLimit
 	}
 	threshold := float64(spaceLimit) * math.Abs(fontFactor) / 4.0
@@ -458,7 +473,7 @@ func decodeHexContentBytes(s string) []byte {
 // PHP equivalent: Font::calculateTextWidth($text, &$missing).
 func (f *Font) CalculateTextWidth(text string) (*float64, []string) {
 	missing := []string{}
-	if f == nil || f.header == nil {
+	if f == nil || f.Object == nil || f.header == nil {
 		for _, r := range text {
 			missing = append(missing, string(r))
 		}

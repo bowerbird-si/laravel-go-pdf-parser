@@ -278,7 +278,10 @@ func (o *Object) detailsWithVisited(deep bool, visited map[string]struct{}, dept
 // Image XObjects return "".
 // PHP equivalent: PDFObject::getText(?Page $page = null).
 func (o *Object) Text(page *Page) (string, error) {
-	x := new(extraction)
+	if o == nil {
+		return "", nil
+	}
+	x := newExtraction(o.doc)
 	s := o.text(page, x)
 	if x.failure != nil {
 		return "", x.failure

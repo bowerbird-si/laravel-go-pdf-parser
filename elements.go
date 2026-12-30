@@ -54,19 +54,18 @@ const (
 // Element represents a parsed PDF syntax value inside a [Header] or array.
 // PHP equivalent: Smalot\PdfParser\Element and its subclasses.
 type Element struct {
-	kind   ElementKind
-	str    string
-	raw    *[]byte // original unescaped bytes for string/hexa
-	num    float64
-	isInt  bool
-	intVal int64
-	b      bool
-	date   *time.Time
-	arr    []*Element
-	header *Header
-	refObj int
-	refGen int
-	doc    *Document
+	kind     ElementKind
+	isInt, b bool
+	str      string
+	raw      *[]byte // original unescaped bytes for string/hexa
+	num      float64
+	intVal   int64
+	date     *time.Time
+	arr      []*Element
+	header   *Header
+	refObj   int
+	refGen   int
+	doc      *Document
 }
 
 var missingElement = &Element{kind: ElementKindMissing}
@@ -577,7 +576,7 @@ func (h *Header) attachDoc(doc *Document) {
 				hStack = append(hStack, cur.header)
 			}
 			for _, child := range cur.arr {
-				if child != nil {
+				if child != nil && child.kind != ElementKindNumeric {
 					eStack = append(eStack, child)
 				}
 			}
@@ -661,14 +660,14 @@ func ParseElementNumeric(content string, doc *Document, offset *int) (*Element, 
 	if offset != nil {
 		pos = *offset
 	}
-	el, next, ok := parseNumeric(data, pos, doc, DefaultPDFWhitespaces)
+	el, next, ok := parseNumeric(data, pos, doc, DefaultPDFWhitespaces, nil)
 	if ok && offset != nil {
 		*offset = next
 	}
 	return el, ok
 }
 
-func parseNumeric(data []byte, pos int, doc *Document, ws string) (*Element, int, bool) {
+func parseNumeric(data []byte, pos int, doc *Document, ws string, counter *workBudget) (*Element, int, bool) {
 	pos = skipWSAndComments(data, pos, ws)
 	if pos >= len(data) {
 		return nil, pos, false
@@ -700,6 +699,16 @@ func parseNumeric(data []byte, pos int, doc *Document, ws string) (*Element, int
 	raw := string(data[start:pos])
 	if !hasDot {
 		if iv, err := strconv.ParseInt(raw, 10, 64); err == nil {
+			if counter != nil && iv >= 0 && iv < 256 {
+				if counter.small == nil {
+					counter.small = new([256]*Element)
+				}
+				slot := &counter.small[iv]
+				if *slot == nil {
+					*slot = &Element{kind: ElementKindNumeric, num: float64(iv), isInt: true, intVal: iv, doc: doc}
+				}
+				return *slot, pos, true
+			}
 			return &Element{
 				kind:   ElementKindNumeric,
 				num:    float64(iv),
@@ -1358,8 +1367,7 @@ func skipBalancedContainer(data []byte, pos int, ws string) int {
 				pos = next
 				continue
 			}
-			pos++
-			continue
+			return n
 		}
 		if b == '<' && pos+1 < n && data[pos+1] == '<' {
 			depth++
@@ -1380,8 +1388,7 @@ func skipBalancedContainer(data []byte, pos int, ws string) int {
 				pos += end + 2
 				continue
 			}
-			pos++
-			continue
+			return n
 		}
 		if b == '[' {
 			depth++
@@ -1551,7 +1558,7 @@ func parseValueIterative(data []byte, pos int, doc *Document, ws string, maxDept
 		}
 
 		// Parse scalar element.
-		el, next, ok := parseScalar(data, pos, doc, ws, tryDate)
+		el, next, ok := parseScalar(data, pos, doc, ws, tryDate, counter)
 		if !ok {
 			if len(stack) == 0 {
 				return nil, pos, false
@@ -1576,7 +1583,7 @@ func parseValueIterative(data []byte, pos int, doc *Document, ws string, maxDept
 	}
 }
 
-func parseScalar(data []byte, pos int, doc *Document, ws string, tryDate bool) (*Element, int, bool) {
+func parseScalar(data []byte, pos int, doc *Document, ws string, tryDate bool, counter *workBudget) (*Element, int, bool) {
 	if pos >= len(data) {
 		return nil, pos, false
 	}
@@ -1607,7 +1614,7 @@ func parseScalar(data []byte, pos int, doc *Document, ws string, tryDate bool) (
 	if el, next, ok := parseNull(data, pos, doc, ws); ok {
 		return el, next, true
 	}
-	if el, next, ok := parseNumeric(data, pos, doc, ws); ok {
+	if el, next, ok := parseNumeric(data, pos, doc, ws, counter); ok {
 		return el, next, true
 	}
 	return nil, pos, false

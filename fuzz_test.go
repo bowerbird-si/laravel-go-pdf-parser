@@ -146,8 +146,8 @@ func FuzzFontDecode(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		_ = ConvertPDFDocToUTF8(data)
-		_ = font.DecodeContent(data)
-		_ = font.DecodeText([]TextCommand{{Type: "(", Content: string(data)}}, 4)
+		_, _ = font.DecodeContent(data)
+		_, _ = font.DecodeText([]TextCommand{{Type: "(", Content: string(data)}}, 4)
 		_ = decodeNamedEncoding("WinAnsiEncoding", data)
 		_ = decodeNamedEncoding("MacRomanEncoding", data)
 		_ = decodeNamedEncoding("StandardEncoding", data)

@@ -60,6 +60,7 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 	}
 
 	var work workBudget
+	work.limit = cfg.MaxValues
 	cfg.counter = &work
 	budget := &byteBudget{limit: cfg.MaxTotalDecodedBytes}
 	entries := make(map[string]xrefEntry)
@@ -152,7 +153,7 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 	}
 
 	// Encryption gate (SPEC §3.1.4 & xref.encryption_detection).
-	if trailer.Has("Encrypt") && !cfg.IgnoreEncryption {
+	if trailer.Has("Encrypt") && trailer.GetRaw("Encrypt").Kind() != ElementKindNull && !cfg.IgnoreEncryption {
 		return nil, ErrEncryptedPDF
 	}
 
@@ -461,6 +462,9 @@ func parseClassicXRefSection(data []byte, pos int, cfg Config, entries map[strin
 	}
 
 	trailerHdr, _, err := parseHeaderBytes(data, p, nil, ws, cfg.MaxNestingDepth, cfg.counter)
+	if limit := cfg.counter.err(); limit != nil {
+		return nil, nil, limit
+	}
 	if err != nil {
 		return nil, nil, ErrMissingTrailer
 	}
@@ -477,6 +481,9 @@ func parseClassicXRefSection(data []byte, pos int, cfg Config, entries map[strin
 
 func parseXRefStreamSection(data []byte, pos int, cfg Config, budget *byteBudget, entries map[string]xrefEntry, totalEntries *int) (*Header, []int, error) {
 	hdr, stream, err := parseIndirectObjectAt(data, pos, len(data), cfg, budget, nil, 0)
+	if limit := cfg.counter.err(); limit != nil {
+		return nil, nil, limit
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -910,6 +917,12 @@ func expandObjectStream(hdr *Header, stream []byte, cfg Config, objects map[stri
 		return pairs[i].order < pairs[j].order
 	})
 
+	exact := map[int]bool{}
+	for _, pr := range pairs {
+		if idx, ok := owners[pr.objNum]; ok && idx == pr.order {
+			exact[pr.objNum] = true
+		}
+	}
 	body := stream[first:]
 	for i, pr := range pairs {
 		start := pr.relOff
@@ -920,7 +933,7 @@ func expandObjectStream(hdr *Header, stream []byte, cfg Config, objects map[stri
 		if i+1 < len(pairs) {
 			end = min(end, pairs[i+1].relOff)
 		}
-		if _, ok := owners[pr.objNum]; !ok || end <= start {
+		if idx, ok := owners[pr.objNum]; !ok || (exact[pr.objNum] && idx != pr.order) || end <= start {
 			continue
 		}
 		slice := body[start:end]

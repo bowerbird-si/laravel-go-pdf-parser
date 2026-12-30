@@ -29,6 +29,15 @@ func (p *Page) chargeContents(budget *byteBudget, work *workBudget) error {
 	for len(pending) > 0 {
 		h := pending[len(pending)-1]
 		pending = pending[:len(pending)-1]
+		if key := p.doc.formKeys[h]; key != nil {
+			if work.checked == nil {
+				work.checked = map[*Header]bool{}
+			}
+			if work.checked[key] {
+				continue
+			}
+			work.checked[key] = true
+		}
 		for _, o := range p.doc.forms[h] {
 			if work.seen[o] {
 				continue
@@ -133,7 +142,7 @@ func (p *Page) resolveContentStream() []byte {
 // Use [Document.Text] for trimmed page text joined by "\n\n".
 // PHP equivalent: Page::getText(?Page $page = null).
 func (p *Page) Text() (string, error) {
-	x := new(extraction)
+	x := p.extraction()
 	s := p.text(x)
 	if x.failure != nil {
 		return "", x.failure
@@ -173,7 +182,7 @@ func (p *Page) TextArray() ([]string, error) {
 	if p.id != "" {
 		visited[p.id] = struct{}{}
 	}
-	x := new(extraction)
+	x := p.extraction()
 	parts := extractTextPartsFromStream(stream, p.Object, p, false, visited, 0, x)
 	if x.failure != nil {
 		return nil, x.failure
@@ -293,13 +302,16 @@ func collectXObjectsFromHeader(hdr *Header, doc *Document) map[string]*Object {
 	}
 	if doc != nil && doc.xSets[xobjDict] != nil {
 		if !doc.inited {
+			doc.formKeys[hdr] = xobjDict
 			doc.forms[hdr] = doc.forms[xobjDict]
 		}
 		return doc.xSets[xobjDict]
 	}
+	seenForms := map[*Object]bool{}
 	for _, key := range xobjDict.Keys() {
 		if obj, ok := xobjDict.Get(key).(*Object); ok && obj != nil {
-			if doc != nil && !doc.inited && doc.forms != nil && obj.kind == ObjectKindForm {
+			if doc != nil && !doc.inited && doc.forms != nil && obj.kind == ObjectKindForm && !seenForms[obj] {
+				seenForms[obj] = true
 				doc.forms[xobjDict] = append(doc.forms[xobjDict], obj)
 			}
 			xobjs[key] = obj
@@ -310,6 +322,7 @@ func collectXObjectsFromHeader(hdr *Header, doc *Document) map[string]*Object {
 	}
 	if doc != nil && !doc.inited && doc.xSets != nil {
 		doc.xSets[xobjDict] = xobjs
+		doc.formKeys[hdr] = xobjDict
 		doc.forms[hdr] = doc.forms[xobjDict]
 	}
 	return xobjs
@@ -430,7 +443,7 @@ func (p *Page) ExtractRawData() ([]Command, error) {
 	if p == nil {
 		return nil, nil
 	}
-	return tokenize(p.resolveContentStream(), true, new(workBudget))
+	return tokenize(p.resolveContentStream(), true, &p.extraction().tokens)
 }
 
 // ExtractDecodedRawData returns parsed commands with text operands decoded through
@@ -441,7 +454,7 @@ func (p *Page) ExtractDecodedRawData() ([]Command, error) {
 	if err != nil {
 		return nil, err
 	}
-	x := new(extraction)
+	x := p.extraction()
 	if len(raw) == 0 {
 		return raw, nil
 	}
@@ -483,7 +496,7 @@ func (p *Page) DataCommands() ([]Command, error) {
 	if p == nil {
 		return nil, nil
 	}
-	cmds, err := tokenize(p.resolveContentStream(), false, new(workBudget))
+	cmds, err := tokenize(p.resolveContentStream(), false, &p.extraction().tokens)
 	if err != nil {
 		return nil, err
 	}
@@ -501,7 +514,7 @@ func (p *Page) DataCommands() ([]Command, error) {
 // for each text-showing operator on the page.
 // PHP equivalent: Page::getDataTm(?array $dataCommands = null).
 func (p *Page) DataTm(dataCommands ...[]Command) ([]TextMatrix, error) {
-	x := new(extraction)
+	x := p.extraction()
 	v := p.positions(x, dataCommands...)
 	if x.failure != nil {
 		return nil, x.failure
@@ -706,4 +719,11 @@ func (pn *PagesNode) Pages(deep bool) ([]*Page, error) {
 		return nil, err
 	}
 	return pn.doc.checkedPages(out)
+}
+
+func (p *Page) extraction() *extraction {
+	if p == nil || p.Object == nil {
+		return newExtraction(nil)
+	}
+	return newExtraction(p.doc)
 }

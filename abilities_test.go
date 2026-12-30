@@ -188,10 +188,10 @@ func TestFontDirectDecodeAndSetTable(t *testing.T) {
 	}
 
 	// DecodeContent with UTF-16BE BOM and WinAnsi.
-	if got := font.DecodeContent([]byte{0xFE, 0xFF, 0x00, 'O', 0x00, 'K'}); got != "OK" {
+	if got, err := font.DecodeContent([]byte{0xFE, 0xFF, 0x00, 'O', 0x00, 'K'}); err != nil || got != "OK" {
 		t.Fatalf("DecodeContent UTF-16BE: got %q", got)
 	}
-	if got := font.DecodeContent([]byte{'A', 0x80}); got != "A\u20ac" {
+	if got, err := font.DecodeContent([]byte{'A', 0x80}); err != nil || got != "A\u20ac" {
 		t.Fatalf("DecodeContent WinAnsi: got %q", got)
 	}
 
@@ -201,7 +201,7 @@ func TestFontDirectDecodeAndSetTable(t *testing.T) {
 		{Type: "n", Content: "-100"},
 		{Type: "(", Content: "There"},
 	}
-	if got := font.DecodeText(cmds, 4); got != "Hi There" {
+	if got, err := font.DecodeText(cmds, 4); err != nil || got != "Hi There" {
 		t.Fatalf("DecodeText: got %q", got)
 	}
 

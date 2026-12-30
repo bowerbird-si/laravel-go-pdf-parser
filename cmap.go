@@ -1,7 +1,9 @@
 package pdfparser
 
 import (
+	"container/heap"
 	"encoding/hex"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -117,6 +119,7 @@ func parseToUnicodeCMap(data []byte, maxBFRangeSpan, maxCMapEntries int) (*cmapT
 		pos = endIdx + len("endbfrange")
 	}
 
+	tbl.ranges = normalizeRanges(tbl.ranges)
 	return tbl, nil
 }
 
@@ -384,4 +387,54 @@ func parseBFRangeSection(section string, tbl *cmapTable, maxSpan, maxEntries int
 	}
 
 	return nil
+}
+
+// Higher source indices take precedence between successive endpoints.
+type rangePriority []int
+
+func (h rangePriority) Len() int           { return len(h) }
+func (h rangePriority) Less(i, j int) bool { return h[i] > h[j] }
+func (h rangePriority) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *rangePriority) Push(v any)        { *h = append(*h, v.(int)) }
+func (h *rangePriority) Pop() any          { n := len(*h) - 1; v := (*h)[n]; *h = (*h)[:n]; return v }
+
+func normalizeRanges(src []codeRange) []codeRange {
+	ordered := true
+	for i := 1; i < len(src); i++ {
+		if src[i-1].hi >= src[i].lo {
+			ordered = false
+			break
+		}
+	}
+	if ordered {
+		return src
+	}
+	type event struct {
+		at    uint64
+		index int
+	}
+	events := make([]event, 0, 2*len(src))
+	for i, r := range src {
+		events = append(events, event{uint64(r.lo), i}, event{uint64(r.hi) + 1, -1})
+	}
+	sort.Slice(events, func(i, j int) bool { return events[i].at < events[j].at })
+	out := make([]codeRange, 0, len(src))
+	var active rangePriority
+	for i, e := range events {
+		if e.index >= 0 {
+			heap.Push(&active, e.index)
+		}
+		if i+1 == len(events) || events[i+1].at == e.at {
+			continue
+		}
+		for len(active) > 0 && uint64(src[active[0]].hi) < e.at {
+			heap.Pop(&active)
+		}
+		if len(active) > 0 {
+			r := src[active[0]]
+			lo := uint32(e.at)
+			out = append(out, codeRange{lo, uint32(events[i+1].at - 1), r.base + lo - r.lo, r.prefix})
+		}
+	}
+	return out
 }
