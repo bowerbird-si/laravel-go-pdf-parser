@@ -174,13 +174,6 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 			}
 			compressedByStm[e.stmObjNum][e.objNum] = e.stmIndex
 		} else if e.offset > 0 {
-			if e.offset < len(data) {
-				start := skipWSAndComments(data, e.offset, cfg.PDFWhitespaces)
-				if err := charge(&work.scanned, start-e.offset, 256<<20, LimitXRefScanBytes); err != nil {
-					return nil, err
-				}
-				e.offset = start
-			}
 			uncompressed = append(uncompressed, e)
 		}
 	}
