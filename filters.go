@@ -103,6 +103,12 @@ func decodeFilterInternal(name string, data []byte, streamLimit int64, budget *b
 			Err:    ErrUnsupportedFilter,
 		}
 	default:
+		if streamLimit > 0 && int64(len(data)) > streamLimit {
+			return nil, &LimitError{Kind: LimitDecodeMemory, Limit: streamLimit, Actual: int64(len(data))}
+		}
+		if err := budget.reserve(int64(len(data))); err != nil {
+			return nil, err
+		}
 		out := make([]byte, len(data))
 		copy(out, data)
 		return out, nil

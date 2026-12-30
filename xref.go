@@ -181,7 +181,7 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 			continue
 		}
 		delete(ends, e.offset)
-		hdr, content, hasContent, err := parseIndirectObjectAt(data, e.offset, end, cfg, budget, offsetByID, 0)
+		hdr, stream, err := parseIndirectObjectAt(data, e.offset, end, cfg, budget, offsetByID, 0)
 		if err != nil {
 			if errors.Is(err, ErrLimitExceeded) || errors.Is(err, ErrFilterDecode) || errors.Is(err, ErrUnsupportedFilter) {
 				return nil, err
@@ -195,27 +195,24 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 
 		objType := hdr.GetRaw("Type").String()
 		if objType == "XRef" {
-			// XRef stream objects are structural and not user content objects,
-			// though keep consistency with object map: skip XRef streams from object list?
-			// Let's check conformance fixtures: xref_stream_plain.pdf / xref_stream_png_up.pdf!
-			// They have objects 1..7 + 8 (XRef), and document.get_text/details don't list object 8.
-			// Skipping XRef stream object matches PDF 1.5 structure cleanly.
+			// Cross-reference streams are structural objects.
 			continue
 		}
 
 		if objType == "ObjStm" {
 			// Expand compressed objects from /ObjStm (SPEC §3.1.5 & xref.object_stream).
-			if err := expandObjectStream(hdr, content, cfg, objects, compressedByStm[e.objNum], &xmpPackets); err != nil {
+			if err := expandObjectStream(hdr, stream.data, cfg, objects, compressedByStm[e.objNum], &xmpPackets); err != nil {
 				return nil, err
 			}
 			continue
 		}
 
-		if objType == "Metadata" && hasContent {
-			xmpPackets = append(xmpPackets, string(content))
+		if objType == "Metadata" && stream.present {
+			xmpPackets = append(xmpPackets, string(stream.data))
 		}
 
-		obj := newObjectFromHeader(id, hdr, content, hasContent)
+		obj := newObjectFromHeader(id, hdr, stream.data, stream.present)
+		obj.remainingFilters = stream.remaining
 		if err := addObject(id, obj); err != nil {
 			return nil, err
 		}
@@ -430,7 +427,7 @@ func parseClassicXRefSection(data []byte, pos int, cfg Config, entries map[strin
 }
 
 func parseXRefStreamSection(data []byte, pos int, cfg Config, budget *byteBudget, entries map[string]xrefEntry, totalEntries *int) (*Header, []int, error) {
-	hdr, decoded, _, err := parseIndirectObjectAt(data, pos, len(data), cfg, budget, nil, 0)
+	hdr, stream, err := parseIndirectObjectAt(data, pos, len(data), cfg, budget, nil, 0)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -438,6 +435,7 @@ func parseXRefStreamSection(data []byte, pos int, cfg Config, budget *byteBudget
 		return nil, nil, fmt.Errorf("%w: object at startxref is not /Type /XRef", ErrInvalidXRef)
 	}
 
+	decoded := stream.data
 	wArr := hdr.GetRaw("W").Array()
 	if len(wArr) != 3 {
 		return nil, nil, fmt.Errorf("%w: XRef stream missing valid /W array", ErrInvalidXRef)
@@ -549,17 +547,23 @@ func extractTrailerFields(src *Header) *Header {
 	return dst
 }
 
-func parseIndirectObjectAt(all []byte, offset, end int, cfg Config, budget *byteBudget, offsetByID map[string]int, depth int) (*Header, []byte, bool, error) {
+type parsedStream struct {
+	data      []byte
+	present   bool
+	remaining []string
+}
+
+func parseIndirectObjectAt(all []byte, offset, end int, cfg Config, budget *byteBudget, offsetByID map[string]int, depth int) (*Header, parsedStream, error) {
 	ws := cfg.PDFWhitespaces
 	data := all[:end]
 	_, _, afterObj, ok := parseObjHeader(data, offset, ws)
 	if !ok {
-		return nil, nil, false, fmt.Errorf("%w: invalid object header at %d", ErrInvalidXRef, offset)
+		return nil, parsedStream{}, fmt.Errorf("%w: invalid object header at %d", ErrInvalidXRef, offset)
 	}
 
 	p := skipWSAndComments(data, afterObj, ws)
 	if p >= len(data) {
-		return nil, nil, false, nil
+		return nil, parsedStream{}, nil
 	}
 
 	var hdr *Header
@@ -567,13 +571,13 @@ func parseIndirectObjectAt(all []byte, offset, end int, cfg Config, budget *byte
 		var err error
 		hdr, p, err = parseHeaderBytes(data, p, nil, ws, cfg.MaxNestingDepth)
 		if err != nil {
-			return nil, nil, false, err
+			return nil, parsedStream{}, err
 		}
 	} else {
 		// Scalar indirect object (e.g., an integer /Length or name /Filter).
 		el, next, ok := parseValueIterative(data, p, nil, ws, cfg.MaxNestingDepth, true)
 		if !ok {
-			return nil, nil, false, nil
+			return nil, parsedStream{}, nil
 		}
 		hdr = NewHeader(nil)
 		hdr.Set("0", el)
@@ -582,7 +586,7 @@ func parseIndirectObjectAt(all []byte, offset, end int, cfg Config, budget *byte
 
 	p = skipWSAndComments(data, p, ws)
 	if !hasKeywordAt(data, p, "stream", ws) {
-		return hdr, nil, false, nil
+		return hdr, parsedStream{}, nil
 	}
 
 	// Skip "stream" and mandatory EOL (CRLF or LF, or CR).
@@ -598,7 +602,7 @@ func parseIndirectObjectAt(all []byte, offset, end int, cfg Config, budget *byte
 
 	// If RetainImageContent is false and this is an Image XObject, discard stream completely.
 	if !cfg.RetainImageContent && hdr.GetRaw("Type").String() == "XObject" && hdr.GetRaw("Subtype").String() == "Image" {
-		return hdr, nil, false, nil
+		return hdr, parsedStream{}, nil
 	}
 
 	// Resolve /Length (direct or indirect with cycle guard).
@@ -640,11 +644,8 @@ func parseIndirectObjectAt(all []byte, offset, end int, cfg Config, budget *byte
 		}
 	}
 
-	decoded, err := decodeStreamFilters(all, hdr, rawStream, cfg, budget, offsetByID, depth)
-	if err != nil {
-		return hdr, nil, false, err
-	}
-	return hdr, decoded, true, nil
+	stream, err := decodeStreamFilters(all, hdr, rawStream, cfg, budget, offsetByID, depth)
+	return hdr, stream, err
 }
 
 func resolveIndirectInt(data []byte, el *Element, cfg Config, offsetByID map[string]int, visited map[string]struct{}, depth int) int {
@@ -729,16 +730,7 @@ func resolveIndirectElement(data []byte, el *Element, cfg Config, offsetByID map
 	return resolved
 }
 
-func decodeStreamFilters(data []byte, hdr *Header, raw []byte, cfg Config, budget *byteBudget, offsetByID map[string]int, depth int) ([]byte, error) {
-	if !hdr.Has("Filter") {
-		if err := budget.reserve(int64(len(raw))); err != nil {
-			return nil, err
-		}
-		out := make([]byte, len(raw))
-		copy(out, raw)
-		return out, nil
-	}
-
+func decodeStreamFilters(data []byte, hdr *Header, raw []byte, cfg Config, budget *byteBudget, offsetByID map[string]int, depth int) (parsedStream, error) {
 	visited := map[string]struct{}{}
 	filterEl := resolveIndirectElement(data, hdr.GetRaw("Filter"), cfg, offsetByID, visited, depth)
 
@@ -775,6 +767,19 @@ func decodeStreamFilters(data []byte, hdr *Header, raw []byte, cfg Config, budge
 	}
 
 	cur := raw
+	// Keep the undecoded suffix in its original order, including the failing stage.
+	finish := func(done int) (parsedStream, error) {
+		if done == 0 {
+			if err := budget.reserve(int64(len(raw))); err != nil {
+				return parsedStream{}, err
+			}
+			cur = bytes.Clone(raw)
+		}
+		return parsedStream{data: cur, present: true, remaining: filters[done:]}, nil
+	}
+	if len(filters) == 0 {
+		return finish(0)
+	}
 	for idx, f := range filters {
 		var dp *Header
 		if idx < len(parms) {
@@ -792,21 +797,17 @@ func decodeStreamFilters(data []byte, hdr *Header, raw []byte, cfg Config, budge
 			if errors.Is(err, ErrUnsupportedFilter) {
 				if cfg.IgnoreMissingFilterDecoders {
 					// Leave stream at prior stage.
-					out := make([]byte, len(cur))
-					copy(out, cur)
-					return out, nil
+					return finish(idx)
 				}
-				return nil, err
+				return parsedStream{}, err
 			}
 			if errors.Is(err, ErrLimitExceeded) {
-				return nil, err
+				return parsedStream{}, err
 			}
 			if cfg.IgnoreFilterDecodingErrors {
-				out := make([]byte, len(cur))
-				copy(out, cur)
-				return out, nil
+				return finish(idx)
 			}
-			return nil, err
+			return parsedStream{}, err
 		}
 
 		if dp != nil {
@@ -818,11 +819,9 @@ func decodeStreamFilters(data []byte, hdr *Header, raw []byte, cfg Config, budge
 				if perr != nil {
 					// Unknown PNG predictor in XRef streams must propagate.
 					if hdr.GetRaw("Type").String() == "XRef" || !cfg.IgnoreFilterDecodingErrors || errors.Is(perr, ErrLimitExceeded) {
-						return nil, perr
+						return parsedStream{}, perr
 					}
-					out := make([]byte, len(cur))
-					copy(out, cur)
-					return out, nil
+					return finish(idx)
 				}
 				next = unpred
 			}
@@ -830,7 +829,7 @@ func decodeStreamFilters(data []byte, hdr *Header, raw []byte, cfg Config, budge
 		cur = next
 	}
 
-	return cur, nil
+	return finish(len(filters))
 }
 
 func expandObjectStream(hdr *Header, stream []byte, cfg Config, objects map[string]*Object, _ map[int]int, xmpPackets *[]string) error {

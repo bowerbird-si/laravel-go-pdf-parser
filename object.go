@@ -24,15 +24,16 @@ const (
 // and optional decoded stream content.
 // PHP equivalent: Smalot\PdfParser\PDFObject and its subclasses.
 type Object struct {
-	id         string
-	header     *Header
-	content    []byte
-	hasContent bool
-	doc        *Document
-	kind       ObjectKind
-	font       *Font
-	encoding   *Encoding
-	page       *Page
+	id               string
+	header           *Header
+	content          []byte
+	remainingFilters []string
+	hasContent       bool
+	doc              *Document
+	kind             ObjectKind
+	font             *Font
+	encoding         *Encoding
+	page             *Page
 }
 
 func newObjectFromHeader(id string, hdr *Header, content []byte, hasContent bool) *Object {
@@ -194,6 +195,16 @@ func (o *Object) Subtype() string {
 		return ""
 	}
 	return o.header.GetRaw("Subtype").String()
+}
+
+// RemainingFilters lists the filters still needed to decode [Object.Content].
+// For example, an image may retain DCTDecode. The returned slice is a copy.
+// PHP equivalent: remaining filters after stream decoding.
+func (o *Object) RemainingFilters() []string {
+	if o == nil {
+		return nil
+	}
+	return append([]string(nil), o.remainingFilters...)
 }
 
 // Content returns a copy of the object's decoded stream bytes, or nil when no stream

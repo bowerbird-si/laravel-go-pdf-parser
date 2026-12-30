@@ -48,6 +48,19 @@ func TestParserMissingFilterDecodersStrict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	doc, err := pdfparser.ParseBytes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	image := doc.ObjectByID("4_0")
+	filters := image.RemainingFilters()
+	if len(filters) != 1 || filters[0] != "DCTDecode" {
+		t.Fatal(filters)
+	}
+	filters[0] = "changed"
+	if image.RemainingFilters()[0] != "DCTDecode" || len(doc.ObjectByID("5_0").RemainingFilters()) != 0 {
+		t.Fatal("unexpected remaining filters")
+	}
 	p, err := pdfparser.New(pdfparser.WithIgnoreMissingFilterDecoders(false))
 	if err != nil {
 		t.Fatal(err)
