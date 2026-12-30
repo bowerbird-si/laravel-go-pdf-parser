@@ -10,7 +10,7 @@ Install `laravel-go-pdf-parser` in Go 1.27 or newer and extract plain text and m
 ## Install
 
 ```shellscript
-go get github.com/bowerbird-si/laravel-go-pdf-parser
+go get github.com/bowerbird-si/laravel-go-pdf-parser@v0.1.0
 ```
 
 The root `pdfparser` package imports only the Go standard library. Import `github.com/bowerbird-si/laravel-go-pdf-parser/laravelpdfparser` only when integrating with Laravel for Go.

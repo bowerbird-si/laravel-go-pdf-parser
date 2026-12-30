@@ -1,30 +1,22 @@
-tagline = "Independent Go implementation of the behaviour of smalot/pdfparser: PDF parsing, text, fonts, and metadata."
-lead = "Stdlib-only Go PDF parser following smalot/pdfparser 2.15.0 with classic xref tables, PDF 1.5 xref and object streams, PNG predictors, five stream filters, ToUnicode CMaps, standard and Differences encodings, Info and XMP metadata, DataTm/TextXY layout queries, bounded default security limits, and a Laravel for Go v0.7.0 adapter."
-install = "go get github.com/bowerbird-si/laravel-go-pdf-parser"
+tagline = "Read text and metadata from PDFs in Laravel for Go."
+lead = "Turn invoices, reports and uploads into plain text. Get the text per page or by position, and read the title, author and dates. No other program needed."
+install = "go get github.com/bowerbird-si/laravel-go-pdf-parser@v0.1.0"
 
 [[feature]]
-title = "Stdlib-only core package"
-text = "The root pdfparser package depends only on the Go standard library with zero third-party modules, safe for concurrent goroutine use."
+title = "Text per document or page"
+text = "Read all text in order, or take one page at a time."
 
 [[feature]]
-title = "Text and coordinate extraction"
-text = "Extract trimmed document text, per-page text arrays, 6-element DataTm matrices with optional font info, TextXY bounding boxes, Form XObjects, and marked content."
+title = "Text by position"
+text = "Ask what is written at a spot on the page, to read a table or a fixed form."
 
 [[feature]]
-title = "Fonts, encodings, and CMaps"
-text = "Decode ToUnicode CMaps, WinAnsi, MacRoman, Standard, ISOLatin1/9, PDFDocEncoding, /Differences glyph overrides, and UTF-16BE strings."
+title = "Title, author and dates"
+text = "Read the document information and the XMP metadata in one call."
 
 [[feature]]
-title = "XRef tables, streams, and filters"
-text = "Parse incremental /Prev xref tables, PDF 1.5 /Type /XRef streams with PNG predictors, compressed /ObjStm streams, and Flate, LZW, ASCIIHex, ASCII85, and RunLength filters."
-
-[[feature]]
-title = "Bounded security defaults"
-text = "Enforce streaming per-stream (32 MiB) and per-document (128 MiB) decode caps, heap-stacked nesting bounds, cycle/DAG guards, CMap span caps, and XXE-safe XMP parsing."
-
-[[feature]]
-title = "Laravel for Go v0.7.0 adapter"
-text = "The laravelpdfparser subpackage registers shared parser limits in Laravel applications and parses multipart uploads safely with symlink and regular-file checks."
+title = "Limits for uploads"
+text = "Memory, objects and text are capped by default. Change every limit to fit your documents."
 
 [[example]]
 title = "Extract plain text and metadata"
