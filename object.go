@@ -277,12 +277,20 @@ func (o *Object) detailsWithVisited(deep bool, visited map[string]struct{}, dept
 // Text extracts plain text from this object (Page, Form XObject, or content stream).
 // Image XObjects return "".
 // PHP equivalent: PDFObject::getText(?Page $page = null).
-func (o *Object) Text(page *Page) string {
+func (o *Object) Text(page *Page) (string, error) {
+	x := new(extraction)
+	s := o.text(page, x)
+	if x.failure != nil {
+		return "", x.failure
+	}
+	return s, nil
+}
+func (o *Object) text(page *Page, x *extraction) string {
 	if o == nil || o.kind == ObjectKindImage {
 		return ""
 	}
 	if o.kind == ObjectKindPage && o.page != nil {
-		return o.page.Text()
+		return o.page.text(x)
 	}
 	if !o.hasContent || len(o.content) == 0 {
 		return ""
@@ -294,5 +302,5 @@ func (o *Object) Text(page *Page) string {
 	if o.id != "" {
 		visited[o.id] = struct{}{}
 	}
-	return extractTextFromStream(o.content, o, page, true, visited, 0)
+	return extractTextFromStream(o.content, o, page, true, visited, 0, x)
 }

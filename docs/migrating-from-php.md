@@ -93,5 +93,5 @@ These six abilities are marked `diverged` in [`parity.toml`](../parity.toml):
 Call `Object.RemainingFilters()` before using stream bytes in another decoder. The result starts with the first filter the parser could not apply.
 
 - **No exceptions:** Every fallible operation returns a typed Go `error` wrapping package sentinel errors (`ErrEmptyPDF`, `ErrMissingPDFHeader`, `ErrEncryptedPDF`, `ErrMissingCatalog`, `ErrLimitExceeded`, and others). Match them with `errors.Is` or `errors.As`.
-- **Typed `TextMatrix`:** `page.DataTm()` returns `[]TextMatrix` with `[6]float64` coordinates rather than mixed string/number PHP arrays.
+- **Typed `TextMatrix`:** `page.DataTm()` returns `([]TextMatrix, error)` with `[6]float64` coordinates rather than mixed string/number PHP arrays.
 - **No mutable global state:** Concurrent parsing across goroutines requires no locking; `Parser` and parsed `Document` values are safe to share.

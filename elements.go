@@ -56,12 +56,12 @@ const (
 type Element struct {
 	kind   ElementKind
 	str    string
-	raw    []byte // original unescaped bytes for string/hexa
+	raw    *[]byte // original unescaped bytes for string/hexa
 	num    float64
 	isInt  bool
 	intVal int64
 	b      bool
-	date   time.Time
+	date   *time.Time
 	arr    []*Element
 	header *Header
 	refObj int
@@ -108,15 +108,33 @@ func (e *Element) String() string {
 	case ElementKindName, ElementKindString, ElementKindHexa:
 		return e.str
 	case ElementKindDate:
-		return formatISODate(e.date)
+		return formatISODate(*e.date)
 	case ElementKindXRef:
 		return fmt.Sprintf("#Obj#%d_%d", e.refObj, e.refGen)
 	case ElementKindArray:
-		parts := make([]string, len(e.arr))
-		for i, item := range e.arr {
-			parts[i] = item.String()
+		var out strings.Builder
+		stack := []*Element{e}
+		for len(stack) > 0 {
+			v := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if v == nil {
+				out.WriteByte(',')
+				continue
+			}
+			if v.kind != ElementKindArray {
+				out.WriteString(v.String())
+				continue
+			}
+			for i := len(v.arr) - 1; i >= 0; i-- {
+				if i != len(v.arr)-1 {
+					stack = append(stack, nil)
+				}
+				if v.arr[i] != nil {
+					stack = append(stack, v.arr[i])
+				}
+			}
 		}
-		return strings.Join(parts, ",")
+		return out.String()
 	case ElementKindStruct:
 		return ""
 	default:
@@ -143,7 +161,7 @@ func (e *Element) Content() any {
 	case ElementKindName, ElementKindString, ElementKindHexa:
 		return e.str
 	case ElementKindDate:
-		return formatISODate(e.date)
+		return formatISODate(*e.date)
 	case ElementKindXRef:
 		return fmt.Sprintf("%d_%d", e.refObj, e.refGen)
 	case ElementKindArray:
@@ -161,8 +179,8 @@ func (e *Element) RawBytes() []byte {
 		return nil
 	}
 	if e.raw != nil {
-		out := make([]byte, len(e.raw))
-		copy(out, e.raw)
+		out := make([]byte, len(*e.raw))
+		copy(out, *e.raw)
 		return out
 	}
 	return []byte(e.String())
@@ -200,7 +218,7 @@ func (e *Element) Date() (time.Time, bool) {
 	if e == nil || e.kind != ElementKindDate {
 		return time.Time{}, false
 	}
-	return e.date, true
+	return *e.date, true
 }
 
 // Array returns the child elements for an array element.
@@ -926,7 +944,7 @@ func parseLiteralString(data []byte, pos int, doc *Document, ws string) (*Elemen
 	return &Element{
 		kind: ElementKindString,
 		str:  str,
-		raw:  decoded,
+		raw:  &decoded,
 		doc:  doc,
 	}, next, true
 }
@@ -987,7 +1005,7 @@ func parseHexaString(data []byte, pos int, doc *Document, ws string) (*Element, 
 	return &Element{
 		kind: ElementKindString,
 		str:  str,
-		raw:  raw,
+		raw:  &raw,
 		doc:  doc,
 	}, next, true
 }
@@ -1061,7 +1079,7 @@ func parseDateElement(data []byte, pos int, doc *Document, ws string) (*Element,
 	}
 	return &Element{
 		kind: ElementKindDate,
-		date: t,
+		date: &t,
 		str:  formatISODate(t),
 		doc:  doc,
 	}, next, true
@@ -1299,20 +1317,20 @@ func ParseHeader(content string, doc *Document, offset *int) (*Header, error) {
 	return hdr, nil
 }
 
-func parseHeaderBytes(data []byte, pos int, doc *Document, ws string, maxDepth int) (*Header, int, error) {
+func parseHeaderBytes(data []byte, pos int, doc *Document, ws string, maxDepth int, counters ...*workBudget) (*Header, int, error) {
 	p := skipWSAndComments(data, pos, ws)
 	if p >= len(data) {
 		return nil, pos, ErrInvalidDictionary
 	}
 	if p+1 < len(data) && data[p] == '<' && data[p+1] == '<' {
-		el, next, ok := parseValueIterative(data, p, doc, ws, maxDepth, true)
+		el, next, ok := parseValueIterative(data, p, doc, ws, maxDepth, true, counters...)
 		if !ok || el.kind != ElementKindStruct || el.header == nil {
 			return nil, pos, ErrInvalidDictionary
 		}
 		return el.header, next, nil
 	}
 	if data[p] == '[' {
-		el, next, ok := parseValueIterative(data, p, doc, ws, maxDepth, true)
+		el, next, ok := parseValueIterative(data, p, doc, ws, maxDepth, true, counters...)
 		if !ok || el.kind != ElementKindArray {
 			return nil, pos, ErrInvalidDictionary
 		}
@@ -1400,12 +1418,16 @@ type parseFrame struct {
 
 // parseValueIterative parses any PDF object value (including arbitrarily nested arrays
 // and dictionaries) using an explicit heap stack so deep containers never overflow the Go call stack.
-func parseValueIterative(data []byte, pos int, doc *Document, ws string, maxDepth int, tryDate bool) (*Element, int, bool) {
+func parseValueIterative(data []byte, pos int, doc *Document, ws string, maxDepth int, tryDate bool, counters ...*workBudget) (*Element, int, bool) {
 	pos = skipWSAndComments(data, pos, ws)
 	if pos >= len(data) {
 		return nil, pos, false
 	}
 
+	var counter *workBudget
+	if len(counters) > 0 {
+		counter = counters[0]
+	}
 	var stack []parseFrame
 
 	attach := func(val *Element) (*Element, bool) {
@@ -1455,7 +1477,9 @@ func parseValueIterative(data []byte, pos int, doc *Document, ws string, maxDept
 			return nil, pos, false
 		}
 
-		// Handle closing delimiters when inside a container.
+		if !counter.value() {
+			return nil, pos, false
+		} // Handle closing delimiters when inside a container.
 		if len(stack) > 0 {
 			top := &stack[len(stack)-1]
 			if top.kind == frameArray && data[pos] == ']' {

@@ -1,7 +1,10 @@
 package pdfparser
 
 // Count tokens before allocating the element and command collections.
-type workBudget struct{ values, forms, text int }
+type workBudget struct {
+	values, forms, text int
+	seen                map[*Object]bool
+}
 
 func charge(used *int, n, limit int, kind LimitKind) error {
 	if n > limit-*used {
@@ -11,51 +14,18 @@ func charge(used *int, n, limit int, kind LimitKind) error {
 	return nil
 }
 
-func (b *workBudget) scan(data []byte, header bool) error {
-	word := false
-	marked := 0
-	for i := 0; i < len(data); i++ {
-		ch := data[i]
-		if isPDFWhitespaceByte(ch) {
-			word = false
-			continue
-		}
-		if ch == '%' {
-			for i < len(data) && data[i] != '\n' && data[i] != '\r' {
-				i++
-			}
-			word = false
-			continue
-		}
-		delim := isPDFDelimiter(ch)
-		if !delim && word {
-			continue
-		}
-		if header && (i == 0 || data[i-1] != '/') && hasKeywordAt(data, i, "stream", DefaultPDFWhitespaces) {
-			break
-		}
-		if !header && (i == 0 || data[i-1] != '/') {
-			if hasKeywordAt(data, i, "BMC", DefaultPDFWhitespaces) || hasKeywordAt(data, i, "BDC", DefaultPDFWhitespaces) {
-				marked++
-				if marked > 256 {
-					return &LimitError{Kind: LimitValues, Limit: 256, Actual: int64(marked)}
-				}
-			}
-			if marked > 0 && hasKeywordAt(data, i, "EMC", DefaultPDFWhitespaces) {
-				marked--
-			}
-		}
-		if err := charge(&b.values, 1, 750000, LimitValues); err != nil {
-			return err
-		}
-		word = !delim
-		if ch == '(' {
-			_, end, ok := scanLiteralStringBounds(data, i)
-			if !ok {
-				break
-			}
-			i = end - 1
-		}
+const objectLimit = 2_000_000
+
+func (b *workBudget) value() bool {
+	if b == nil {
+		return true
+	}
+	b.values++
+	return b.values <= objectLimit
+}
+func (b *workBudget) err() error {
+	if b != nil && b.values > objectLimit {
+		return &LimitError{Kind: LimitValues, Limit: objectLimit, Actual: int64(b.values)}
 	}
 	return nil
 }
@@ -69,10 +39,15 @@ func (b *workBudget) details(d *Document) error {
 		}
 		for k, v := range o.header.elements {
 			if v != nil {
-				sizes[id] += len(k) + max(len(v.str), len(v.raw))
+				n := len(v.str)
+				if v.raw != nil {
+					n = max(n, len(*v.raw))
+				}
+				sizes[id] += len(k) + n
 			}
 		}
 	}
+	expanded := 0
 	bytes := 0
 	var stack []*Element
 	for _, o := range d.objects {
@@ -90,7 +65,7 @@ func (b *workBudget) details(d *Document) error {
 			}
 			if id, ok := el.RefID(); ok {
 				if target := d.objects[id]; target != nil && target.header != nil {
-					if err := charge(&b.values, len(target.header.order), 750000, LimitValues); err != nil {
+					if err := charge(&expanded, len(target.header.order), 8_000_000, LimitValues); err != nil {
 						return err
 					}
 					if err := charge(&bytes, sizes[id], 128*1024*1024, LimitTotalDecodedBytes); err != nil {
@@ -107,4 +82,28 @@ func (b *workBudget) details(d *Document) error {
 		}
 	}
 	return nil
+}
+
+type extraction struct {
+	tokens  workBudget
+	output  int
+	failure error
+}
+
+func (x *extraction) accept(n int) bool {
+	if x == nil {
+		return true
+	}
+	if x.failure == nil {
+		x.failure = charge(&x.output, n, 16<<20, LimitTextBytes)
+	}
+	return x.failure == nil
+}
+func (x *extraction) commands(data []byte) []Command {
+	if x.failure != nil {
+		return nil
+	}
+	cmds, err := tokenize(data, false, &x.tokens)
+	x.failure = err
+	return cmds
 }

@@ -90,8 +90,12 @@ type csToken struct {
 // handling inline images (BI ... ID ... EI), balanced literal strings, hex strings,
 // arrays, dictionaries, and text/graphics operators.
 func parseContentStreamCommands(stream []byte, keepAll bool) []Command {
+	cmds, _ := tokenize(stream, keepAll, new(workBudget))
+	return cmds
+}
+func tokenize(stream []byte, keepAll bool, counter *workBudget) ([]Command, error) {
 	if len(stream) == 0 || isBinaryContentStream(stream) {
-		return nil
+		return nil, nil
 	}
 
 	var (
@@ -104,12 +108,16 @@ func parseContentStreamCommands(stream []byte, keepAll bool) []Command {
 	pos := 0
 	ws := DefaultPDFWhitespaces
 
+scanCommands:
 	for pos < n {
 		pos = skipWSAndComments(stream, pos, ws)
 		if pos >= n {
 			break
 		}
 
+		if err := charge(&counter.values, 1, 1_000_000, LimitValues); err != nil {
+			return nil, err
+		}
 		b := stream[pos]
 		switch {
 		case b == '(':
@@ -124,8 +132,7 @@ func parseContentStreamCommands(stream []byte, keepAll bool) []Command {
 		case b == '<' && pos+1 < n && stream[pos+1] == '<':
 			hdr, next, err := parseHeaderBytes(stream, pos, nil, ws, DefaultMaxNestingDepth)
 			if err != nil {
-				pos += 2
-				continue
+				break scanCommands
 			}
 			operands = append(operands, csToken{kind: csTokDict, text: string(stream[pos:next]), dictHdr: hdr})
 			pos = next
@@ -140,7 +147,10 @@ func parseContentStreamCommands(stream []byte, keepAll bool) []Command {
 			pos = pos + 1 + end + 1
 
 		case b == '[':
-			arrTok, next := scanContentArray(stream, pos, ws)
+			arrTok, next := scanContentArray(stream, pos, ws, counter)
+			if counter.values > 1_000_000 {
+				return nil, &LimitError{Kind: LimitValues, Limit: 1_000_000, Actual: int64(counter.values)}
+			}
 			operands = append(operands, arrTok)
 			pos = next
 
@@ -165,6 +175,9 @@ func parseContentStreamCommands(stream []byte, keepAll bool) []Command {
 
 			// Check for inline image operator BI (SPEC §3.6 page.inline_images).
 			if word == "BI" {
+				if err := charge(&counter.text, min(n-pos, 4096), 32<<20, LimitValues); err != nil {
+					return nil, err
+				}
 				if afterEI, ok := skipInlineImage(stream, pos, ws); ok {
 					operands = operands[:0]
 					pos = afterEI
@@ -196,7 +209,7 @@ func parseContentStreamCommands(stream []byte, keepAll bool) []Command {
 		}
 	}
 
-	return commands
+	return commands, nil
 }
 
 func isOutsideBTOperator(op string) bool {
@@ -231,7 +244,7 @@ func isNumericWord(s string) bool {
 	return hasDigit
 }
 
-func scanContentArray(stream []byte, pos int, ws string) (csToken, int) {
+func scanContentArray(stream []byte, pos int, ws string, counter *workBudget) (csToken, int) {
 	start := pos
 	pos++ // skip '['
 	n := len(stream)
@@ -239,6 +252,10 @@ func scanContentArray(stream []byte, pos int, ws string) (csToken, int) {
 	depth := 1
 
 	for pos < n && depth > 0 {
+		counter.values++
+		if counter.values > 1_000_000 {
+			return csToken{}, n
+		}
 		pos = skipWSAndComments(stream, pos, ws)
 		if pos >= n {
 			break
@@ -460,7 +477,7 @@ func buildCommand(op string, ops []csToken) Command {
 				at := tok.dictHdr.GetRaw("ActualText")
 				switch at.Kind() {
 				case ElementKindString, ElementKindHexa:
-					if len(at.raw) > 0 {
+					if at.raw != nil && len(*at.raw) > 0 {
 						cmd.actualText = at.RawBytes()
 						cmd.actualTextKind = "("
 						cmd.hasActualText = true
@@ -571,18 +588,18 @@ func stripCRAndLF(s string) string {
 }
 
 // extractTextFromStream extracts plain text (with trailing " ") or text array fragments.
-func extractTextFromStream(stream []byte, resourceObj *Object, page *Page, withWhitespace bool, visited map[string]struct{}, depth int) string {
-	parts := extractTextPartsFromStream(stream, resourceObj, page, withWhitespace, visited, depth)
+func extractTextFromStream(stream []byte, resourceObj *Object, page *Page, withWhitespace bool, visited map[string]struct{}, depth int, x *extraction) string {
+	parts := extractTextPartsFromStream(stream, resourceObj, page, withWhitespace, visited, depth, x)
 	if !withWhitespace {
 		return strings.Join(parts, "")
 	}
 	return strings.Join(parts, "") + " "
 }
 
-func extractTextPartsFromStream(stream []byte, resourceObj *Object, page *Page, withWhitespace bool, visited map[string]struct{}, depth int) []string {
-	return extractCommands(parseContentStreamCommands(stream, false), resourceObj, page, withWhitespace, visited, depth, nil)
+func extractTextPartsFromStream(stream []byte, resourceObj *Object, page *Page, withWhitespace bool, visited map[string]struct{}, depth int, x *extraction) []string {
+	return extractCommands(x.commands(stream), resourceObj, page, withWhitespace, visited, depth, nil, x)
 }
-func extractCommands(commands []Command, resourceObj *Object, page *Page, withWhitespace bool, visited map[string]struct{}, depth int, positions map[int]string) []string {
+func extractCommands(commands []Command, resourceObj *Object, page *Page, withWhitespace bool, visited map[string]struct{}, depth int, positions map[int]string, x *extraction) []string {
 	if len(commands) == 0 {
 		return nil
 	}
@@ -600,7 +617,7 @@ func extractCommands(commands []Command, resourceObj *Object, page *Page, withWh
 		fonts, fontOrder = page.fontsWithOrder()
 	}
 	if len(xobjects) == 0 && page != nil {
-		xobjects = page.XObjects()
+		xobjects = collectXObjectsFromHeader(page.header, page.doc)
 	}
 
 	var doc *Document
@@ -702,13 +719,13 @@ func extractCommands(commands []Command, resourceObj *Object, page *Page, withWh
 	}
 
 	decodeWithFallback := func(ops []TextCommand, factorX float64) string {
-		decoded := currentFont.DecodeText(ops, math.Abs(factorX))
+		decoded := currentFont.decodeText(ops, math.Abs(factorX), x)
 		if containsControlChars(decoded) && len(fontOrder) > 1 {
 			for _, alt := range fontOrder[:min(16, len(fontOrder))] {
 				if alt == nil || alt == currentFont {
 					continue
 				}
-				try := alt.DecodeText(ops, math.Abs(factorX))
+				try := alt.decodeText(ops, math.Abs(factorX), x)
 				if !containsControlChars(try) {
 					return try
 				}
@@ -718,6 +735,9 @@ func extractCommands(commands []Command, resourceObj *Object, page *Page, withWh
 	}
 
 	for ci, cmd := range commands {
+		if x.failure != nil {
+			return nil
+		}
 		switch cmd.Operator {
 		case "q":
 			cmStack = append(cmStack, cm)
@@ -797,7 +817,7 @@ func extractCommands(commands []Command, resourceObj *Object, page *Page, withWh
 			if at := inActualText(); at != nil {
 				if !at.hasPos {
 					if positions != nil {
-						positions[ci] = currentFont.DecodeContent(at.actualText)
+						positions[ci] = currentFont.decodeContent(at.actualText, x)
 					}
 					at.hasPos = true
 					at.posX = curX
@@ -852,7 +872,7 @@ func extractCommands(commands []Command, resourceObj *Object, page *Page, withWh
 					}
 					factorX := -currentFontSize * (tm[0] + tm[2])
 					factorY := currentFontSize * (tm[1] + tm[3])
-					decoded := currentFont.DecodeContent(top.actualText)
+					decoded := currentFont.decodeContent(top.actualText, x)
 					emitFragment(decoded, curX, curY, factorX, factorY)
 				}
 			case mcReversedChars:
@@ -883,12 +903,12 @@ func extractCommands(commands []Command, resourceObj *Object, page *Page, withWh
 				visited[xobj.id] = struct{}{}
 			}
 			if withWhitespace {
-				xText := extractTextFromStream(xobj.content, xobj, page, true, visited, depth+1)
+				xText := extractTextFromStream(xobj.content, xobj, page, true, visited, depth+1, x)
 				if xText != " " && xText != "" {
 					outParts = append(outParts, strings.TrimRight(xText, " "))
 				}
 			} else {
-				xParts := extractTextPartsFromStream(xobj.content, xobj, page, false, visited, depth+1)
+				xParts := extractTextPartsFromStream(xobj.content, xobj, page, false, visited, depth+1, x)
 				outParts = append(outParts, xParts...)
 			}
 		}

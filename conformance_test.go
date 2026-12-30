@@ -226,7 +226,7 @@ func runConformanceCase(t *testing.T, tc conformanceCase, pdfsDir string) {
 			t.Fatalf("pages: %v", err)
 		}
 		want := "Nested (parens) and (escaped) \\ slash\nOctal ABC\nHello\nUTF\u20ac "
-		if got := pages[0].Text(); got != want {
+		if got, err := pages[0].Text(); err != nil || got != want {
 			t.Fatalf("got %q, want %q", got, want)
 		}
 		return
@@ -349,10 +349,18 @@ func dispatchConformanceOp(t *testing.T, op string, input map[string]any, pdfsDi
 					fkeys = append(fkeys, k)
 				}
 			}
+			text, err := pg.Text()
+			if err != nil {
+				return nil, err
+			}
+			parts, err := pg.TextArray()
+			if err != nil {
+				return nil, err
+			}
 			out = append(out, map[string]any{
 				"page_number": pg.PageNumber(),
-				"text":        pg.Text(),
-				"text_array":  pg.TextArray(),
+				"text":        text,
+				"text_array":  parts,
 				"font_keys":   fkeys,
 			})
 		}
@@ -503,7 +511,7 @@ func dispatchConformanceOp(t *testing.T, op string, input map[string]any, pdfsDi
 			return nil, err
 		}
 		idx := int(floatOrZero(input["page_index"]))
-		return pages[idx].Text(), nil
+		return pages[idx].Text()
 
 	case "page.get_text_array":
 		doc, err := parseDocFromInput(t, input, pdfsDir)
@@ -515,7 +523,7 @@ func dispatchConformanceOp(t *testing.T, op string, input map[string]any, pdfsDi
 			return nil, err
 		}
 		idx := int(floatOrZero(input["page_index"]))
-		return pages[idx].TextArray(), nil
+		return pages[idx].TextArray()
 
 	case "page.get_details":
 		doc, err := parseDocFromInput(t, input, pdfsDir)
@@ -551,10 +559,14 @@ func dispatchConformanceOp(t *testing.T, op string, input map[string]any, pdfsDi
 			if obj.HasContent() {
 				clen = len(obj.Content())
 			}
+			text, err := obj.Text(pg)
+			if err != nil {
+				return nil, err
+			}
 			out[k] = map[string]any{
 				"class":       obj.ClassName(),
 				"content_len": clen,
-				"text":        obj.Text(pg),
+				"text":        text,
 			}
 		}
 		return out, nil
@@ -569,7 +581,10 @@ func dispatchConformanceOp(t *testing.T, op string, input map[string]any, pdfsDi
 			return nil, err
 		}
 		idx := int(floatOrZero(input["page_index"]))
-		tms := pages[idx].DataTm()
+		tms, err := pages[idx].DataTm()
+		if err != nil {
+			return nil, err
+		}
 		return encodeTextMatrices(tms), nil
 
 	case "page.get_text_xy":
@@ -591,7 +606,11 @@ func dispatchConformanceOp(t *testing.T, op string, input map[string]any, pdfsDi
 		}
 		xe := floatOrZero(input["x_error"])
 		ye := floatOrZero(input["y_error"])
-		return encodeTextMatrices(pages[idx].TextXY(xPtr, yPtr, xe, ye)), nil
+		matches, err := pages[idx].TextXY(xPtr, yPtr, xe, ye)
+		if err != nil {
+			return nil, err
+		}
+		return encodeTextMatrices(matches), nil
 
 	case "page.get_data_commands":
 		doc, err := parseDocFromInput(t, input, pdfsDir)
@@ -603,7 +622,10 @@ func dispatchConformanceOp(t *testing.T, op string, input map[string]any, pdfsDi
 			return nil, err
 		}
 		idx := int(floatOrZero(input["page_index"]))
-		cmds := pages[idx].DataCommands()
+		cmds, err := pages[idx].DataCommands()
+		if err != nil {
+			return nil, err
+		}
 		out := make([]any, 0, len(cmds))
 		for _, c := range cmds {
 			out = append(out, map[string]any{"t": c.Type, "o": c.Operator, "c": c.Content})

@@ -23,7 +23,9 @@ parser, err := pdfparser.New(pdfparser.WithFontSpaceLimit(-100))
 Use `page.DataTm()` to inspect the 6-element PDF affine transformation matrix `[a, b, c, d, x, y]` and decoded text for every `Tj`, `TJ`, `'`, and `"` operator:
 
 ```go
-for _, item := range page.DataTm() {
+positions, err := page.DataTm()
+if err != nil { return err }
+for _, item := range positions {
 	fmt.Printf("(%.1f, %.1f): %s\n", item.Matrix[4], item.Matrix[5], item.Text)
 }
 ```

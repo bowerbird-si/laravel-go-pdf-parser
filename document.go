@@ -4,7 +4,7 @@ import (
 	"errors"
 	"maps"
 	"strings"
-	"sync"
+
 	"unicode/utf8"
 )
 
@@ -23,24 +23,27 @@ type fontSet struct {
 // Document represents a parsed PDF document, safe for concurrent read access after parsing.
 // PHP equivalent: Smalot\PdfParser\Document.
 type Document struct {
-	work       workBudget
-	workMu     sync.Mutex
-	fontSets   map[*Header]fontSet
-	xSets      map[*Header]map[string]*Object
-	initErr    error
-	mapsByID   map[string]*cmapTable
-	mappings   int
-	targets    int
-	widths     map[string][]*Element
-	inline     map[*Header]*Font
-	cfg        Config
-	trailer    *Header
-	objects    map[string]*Object
-	objectIDs  []string
-	dictionary map[string]TypeIndex
-	xmp        map[string]any
-	details    map[string]any
-	inited     bool
+	work        workBudget
+	pages       []*Page
+	pageNumbers map[string]int
+	encCache    map[string]*Encoding
+	forms       map[*Header][]*Object
+	fontSets    map[*Header]fontSet
+	xSets       map[*Header]map[string]*Object
+	initErr     error
+	mapsByID    map[string]*cmapTable
+	mappings    int
+	targets     int
+	widths      map[string][]*Element
+	inline      map[*Header]*Font
+	cfg         Config
+	trailer     *Header
+	objects     map[string]*Object
+	objectIDs   []string
+	dictionary  map[string]TypeIndex
+	xmp         map[string]any
+	details     map[string]any
+	inited      bool
 }
 
 // NewDocument creates an empty [Document] that can be populated programmatically
@@ -78,6 +81,7 @@ func (d *Document) SetObjects(objects map[string]*Object) {
 		d.objectIDs = append(d.objectIDs, id)
 	}
 	sortObjectIDs(d.objectIDs)
+	d.pages = nil
 	d.inited = false
 }
 
@@ -90,6 +94,7 @@ func (d *Document) SetTrailer(trailer *Header) {
 		trailer.attachDoc(d)
 	}
 	d.trailer = trailer
+	d.pages = nil
 	d.inited = false
 }
 
@@ -146,6 +151,8 @@ func (d *Document) Init() {
 		d.dictionary[typ] = idx
 	}
 
+	d.pages = nil
+	d.encCache = make(map[string]*Encoding)
 	d.mapsByID = make(map[string]*cmapTable)
 	d.inline = make(map[*Header]*Font)
 	d.mappings = 0
@@ -169,6 +176,7 @@ func (d *Document) Init() {
 	}
 
 	d.fontSets = make(map[*Header]fontSet)
+	d.forms = make(map[*Header][]*Object)
 	d.xSets = make(map[*Header]map[string]*Object)
 	for _, obj := range d.objects {
 		if obj != nil && obj.header != nil && obj.header.Has("Resources") {
@@ -176,6 +184,20 @@ func (d *Document) Init() {
 			collectXObjectsFromHeader(obj.header, d)
 			if d.initErr != nil {
 				return
+			}
+		}
+	}
+	pages, err := d.Pages()
+	if errors.Is(err, ErrLimitExceeded) {
+		d.initErr = err
+		return
+	}
+	if err == nil {
+		d.pages = append([]*Page{}, pages...)
+		d.pageNumbers = map[string]int{}
+		for i, p := range pages {
+			if _, ok := d.pageNumbers[p.id]; !ok {
+				d.pageNumbers[p.id] = i
 			}
 		}
 	}
@@ -319,7 +341,9 @@ func (d *Document) Pages() ([]*Page, error) {
 		return nil, ErrMissingCatalog
 	}
 
-	// 1. Catalog -> /Pages
+	if d.pages != nil {
+		return append([]*Page{}, d.pages...), nil
+	} // 1. Catalog -> /Pages
 	root := d.trailer.GetObject("Root")
 	if _, ok := d.trailer.GetRaw("Root").RefID(); ok && root == nil {
 		return nil, ErrMissingCatalog
@@ -393,11 +417,10 @@ func (d *Document) checkedPages(pages []*Page) ([]*Page, error) {
 		return nil, &LimitError{Kind: LimitPages, Limit: int64(d.cfg.MaxPages), Actual: int64(len(pages))}
 	}
 	if d.cfg.MaxTotalDecodedBytes > 0 {
-		d.workMu.Lock()
-		defer d.workMu.Unlock()
-		budget := &byteBudget{limit: d.cfg.MaxTotalDecodedBytes}
+		var work workBudget
 		for _, page := range pages {
-			if err := page.chargeContents(budget, &d.work); err != nil {
+			budget := &byteBudget{limit: d.cfg.MaxTotalDecodedBytes}
+			if err := page.chargeContents(budget, &work); err != nil {
 				return nil, err
 			}
 		}
@@ -498,17 +521,25 @@ func (d *Document) Text(pageLimit ...int) (string, error) {
 		pages = pages[:limit]
 	}
 
+	var total, tokens int
 	var texts []string
 	for _, pg := range pages {
-		raw := pg.Text()
+		x := &extraction{output: total}
+		raw := pg.text(x)
+		if x.failure != nil {
+			return "", x.failure
+		}
+		if err := charge(&tokens, x.tokens.values, 32_000_000, LimitValues); err != nil {
+			return "", err
+		}
 		t := strings.Trim(raw, " \t\n\r\x00\x0B")
 		size := len(raw)
 		if len(texts) > 0 {
 			size += 2
 		}
-		d.workMu.Lock()
-		err := charge(&d.work.text, size, 16*1024*1024, LimitTextBytes)
-		d.workMu.Unlock()
+
+		err := charge(&total, size, 16*1024*1024, LimitTextBytes)
+
 		if err != nil {
 			return "", err
 		}

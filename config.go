@@ -56,7 +56,7 @@ const (
 	DefaultMaxBFRangeSpan = 65_536
 
 	// DefaultMaxCMapEntries caps the total number of character mappings loaded across the document.
-	DefaultMaxCMapEntries = 131_072
+	DefaultMaxCMapEntries = 524_288
 
 	// DefaultMaxXMPBytes caps the size of an XMP metadata XML packet (4 MiB).
 	DefaultMaxXMPBytes int64 = 4 * 1024 * 1024
@@ -72,6 +72,7 @@ const (
 // Start from [DefaultConfig] or configure a [Parser] with functional [Option] values.
 // PHP equivalent: Smalot\PdfParser\Config and Parser::__construct($cfg, $config).
 type Config struct {
+	counter *workBudget
 	// DefaultConfig distinguishes an explicit zero byte cap from an omitted limit.
 	initialized bool
 

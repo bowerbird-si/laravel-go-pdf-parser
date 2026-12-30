@@ -60,6 +60,7 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 	}
 
 	var work workBudget
+	cfg.counter = &work
 	budget := &byteBudget{limit: cfg.MaxTotalDecodedBytes}
 	entries := make(map[string]xrefEntry)
 	visitedOffsets := make(map[int]struct{})
@@ -105,7 +106,17 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 				if _, _, err := parseXRefStreamSection(data, hybrid, cfg, budget, supplement, &totalXRefEntries); err != nil {
 					return nil, err
 				}
+				active := map[int]bool{}
+				for _, e := range section {
+					if e.offset > 0 || e.compressed {
+						active[e.objNum] = true
+					}
+				}
 				for id, e := range supplement {
+					if active[e.objNum] {
+						continue
+					}
+					delete(section, fmt.Sprintf("%d_0", e.objNum))
 					section[id] = e
 				}
 				prevOffsets = prevOffsets[1:]
@@ -122,7 +133,14 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 			}
 			queue = append(queue, prevOffsets...)
 		}
+		best := map[int]int{}
+		for _, e := range section {
+			best[e.objNum] = max(best[e.objNum], e.genNum)
+		}
 		for id, entry := range section {
+			if entry.genNum != best[entry.objNum] {
+				continue
+			}
 			if !seenObjects[entry.objNum] {
 				entries[id] = entry
 				seenObjects[entry.objNum] = true
@@ -201,10 +219,10 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 			continue
 		}
 		delete(ends, e.offset)
-		if err := work.scan(data[e.offset:end], true); err != nil {
-			return nil, err
-		}
 		hdr, stream, err := parseIndirectObjectAt(data, e.offset, end, cfg, budget, offsetByID, 0)
+		if limit := work.err(); limit != nil {
+			return nil, limit
+		}
 		if err != nil {
 			if errors.Is(err, ErrLimitExceeded) || errors.Is(err, ErrFilterDecode) || errors.Is(err, ErrUnsupportedFilter) {
 				return nil, err
@@ -223,9 +241,6 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 		}
 
 		if objType == "ObjStm" {
-			if err := work.scan(stream.data, false); err != nil {
-				return nil, err
-			}
 			// Expand compressed objects from /ObjStm (SPEC §3.1.5 & xref.object_stream).
 			if err := expandObjectStream(hdr, stream.data, cfg, objects, compressedByStm[e.objNum], &xmpPackets); err != nil {
 				return nil, err
@@ -254,6 +269,9 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 	}
 	sortObjectIDs(ids)
 
+	if err := work.err(); err != nil {
+		return nil, err
+	}
 	return &parsedPDFData{work: work,
 		trailer:    trailer,
 		objects:    objects,
@@ -289,7 +307,7 @@ func splitObjectID(id string) (int, int) {
 }
 
 func findLastStartXRef(data []byte, ws string) (int, bool) {
-	data = data[max(0, len(data)-65536):]
+
 	needle := []byte("startxref")
 	searchEnd := len(data)
 	for searchEnd > 0 {
@@ -442,7 +460,7 @@ func parseClassicXRefSection(data []byte, pos int, cfg Config, entries map[strin
 		}
 	}
 
-	trailerHdr, _, err := parseHeaderBytes(data, p, nil, ws, cfg.MaxNestingDepth)
+	trailerHdr, _, err := parseHeaderBytes(data, p, nil, ws, cfg.MaxNestingDepth, cfg.counter)
 	if err != nil {
 		return nil, nil, ErrMissingTrailer
 	}
@@ -600,13 +618,13 @@ func parseIndirectObjectAt(all []byte, offset, end int, cfg Config, budget *byte
 	var hdr *Header
 	if (p+1 < len(data) && data[p] == '<' && data[p+1] == '<') || data[p] == '[' {
 		var err error
-		hdr, p, err = parseHeaderBytes(data, p, nil, ws, cfg.MaxNestingDepth)
+		hdr, p, err = parseHeaderBytes(data, p, nil, ws, cfg.MaxNestingDepth, cfg.counter)
 		if err != nil {
 			return nil, parsedStream{}, err
 		}
 	} else {
 		// Scalar indirect object (e.g., an integer /Length or name /Filter).
-		el, next, ok := parseValueIterative(data, p, nil, ws, cfg.MaxNestingDepth, true)
+		el, next, ok := parseValueIterative(data, p, nil, ws, cfg.MaxNestingDepth, true, cfg.counter)
 		if !ok {
 			return nil, parsedStream{}, nil
 		}
@@ -713,6 +731,7 @@ func resolveIndirectElement(data []byte, el *Element, cfg Config, offsetByID *in
 	if cached, ok := offsetByID.values[id]; ok {
 		return cached
 	}
+	offsetByID.values[id] = missingElement
 	off, exists := offsetByID.offsets[id]
 	if !exists {
 		return missingElement
@@ -724,7 +743,7 @@ func resolveIndirectElement(data []byte, el *Element, cfg Config, offsetByID *in
 	if !ok {
 		return missingElement
 	}
-	resolved, _, ok := parseValueIterative(data, afterObj, nil, cfg.PDFWhitespaces, cfg.MaxNestingDepth, false)
+	resolved, _, ok := parseValueIterative(data, afterObj, nil, cfg.PDFWhitespaces, cfg.MaxNestingDepth, false, cfg.counter)
 	if !ok {
 		return missingElement
 	}
@@ -901,13 +920,16 @@ func expandObjectStream(hdr *Header, stream []byte, cfg Config, objects map[stri
 		if i+1 < len(pairs) {
 			end = min(end, pairs[i+1].relOff)
 		}
-		if index, ok := owners[pr.objNum]; !ok || index != pr.order || end <= start {
+		if _, ok := owners[pr.objNum]; !ok || end <= start {
 			continue
 		}
 		slice := body[start:end]
-		objHdr, _, err := parseHeaderBytes(slice, 0, nil, cfg.PDFWhitespaces, cfg.MaxNestingDepth)
+		objHdr, _, err := parseHeaderBytes(slice, 0, nil, cfg.PDFWhitespaces, cfg.MaxNestingDepth, cfg.counter)
+		if limit := cfg.counter.err(); limit != nil {
+			return limit
+		}
 		if err != nil {
-			el, _, ok := parseValueIterative(slice, 0, nil, cfg.PDFWhitespaces, cfg.MaxNestingDepth, true)
+			el, _, ok := parseValueIterative(slice, 0, nil, cfg.PDFWhitespaces, cfg.MaxNestingDepth, true, cfg.counter)
 			if !ok {
 				continue
 			}

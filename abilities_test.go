@@ -118,11 +118,17 @@ func TestDocumentSetObjectsTrailerAndPagesShallowDeep(t *testing.T) {
 
 	// Shallow PagesNode traversal yields only direct Page child (4_0).
 	pagesNode := &pdfparser.PagesNode{Object: doc.ObjectByID("2_0")}
-	shallow := pagesNode.Pages(false)
+	shallow, err := pagesNode.Pages(false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(shallow) != 1 || shallow[0].ID() != "4_0" {
 		t.Fatalf("shallow pages: got %d", len(shallow))
 	}
-	deep := pagesNode.Pages(true)
+	deep, err := pagesNode.Pages(true)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(deep) != 2 {
 		t.Fatalf("deep pages: got %d", len(deep))
 	}
@@ -159,13 +165,15 @@ func TestPageFontsPageNumberRawAndFPDFCompat(t *testing.T) {
 	if pg.Font("F1") == nil || pg.Font("1") == nil || pg.Font("Missing") != nil {
 		t.Fatalf("page font lookup mismatch")
 	}
-	if len(pg.ExtractRawData()) == 0 || len(pg.ExtractDecodedRawData()) == 0 {
+	rawCmds, e1 := pg.ExtractRawData()
+	decodedCmds, e2 := pg.ExtractDecodedRawData()
+	if e1 != nil || e2 != nil || len(rawCmds) == 0 || len(decodedCmds) == 0 {
 		t.Fatalf("expected non-empty raw and decoded commands")
 	}
 	if !pg.IsFPDF() {
 		t.Fatalf("expected IsFPDF() == true")
 	}
-	if got := pg.FPDFXObjectPage("Fm1"); got != "Form Text " {
+	if got, err := pg.FPDFXObjectPage("Fm1"); err != nil || got != "Form Text " {
 		t.Fatalf("FPDFXObjectPage: got %q", got)
 	}
 }

@@ -8,7 +8,12 @@ import (
 	"unicode/utf8"
 )
 
+type codeRange struct {
+	lo, hi, base uint32
+	prefix       string
+}
 type cmapTable struct {
+	ranges    []codeRange
 	mappings  int
 	fromBytes int
 	toBytes   int
@@ -278,6 +283,8 @@ func parseBFRangeSection(section string, tbl *cmapTable, maxSpan, maxEntries int
 			if i < n && section[i] == '[' {
 				if closeIdx := strings.IndexByte(section[i:], ']'); closeIdx >= 0 {
 					i += closeIdx + 1
+				} else {
+					break
 				}
 			} else {
 				_, _ = readHex()
@@ -365,26 +372,14 @@ func parseBFRangeSection(section string, tbl *cmapTable, maxSpan, maxEntries int
 				lastUnit = uint32(v)
 			}
 
-			for offset := uint64(0); offset <= span; offset++ {
-				if tbl.mappings >= maxEntries {
-					return &LimitError{
-						Kind:   LimitCMapEntries,
-						Limit:  int64(maxEntries),
-						Actual: int64(tbl.mappings + 1),
-					}
-				}
-				tbl.mappings++
-				code := fromCode + uint32(offset)
-				u := lastUnit + uint32(offset)
-				if prefixStr != "" {
-					tbl.entries[code] = prefixStr + string(rune(u))
-				} else {
-					tbl.entries[code] = Uchr(float64(u))
-				}
-				if len(tbl.entries[code]) > 256 {
-					return &LimitError{Kind: LimitCMapTargetBytes, Limit: 256, Actual: int64(len(tbl.entries[code]))}
-				}
+			if tbl.mappings >= maxEntries {
+				return &LimitError{Kind: LimitCMapEntries, Limit: int64(maxEntries), Actual: int64(tbl.mappings + 1)}
 			}
+			if len(prefixStr)+4 > 256 {
+				return &LimitError{Kind: LimitCMapTargetBytes, Limit: 256, Actual: int64(len(prefixStr) + 4)}
+			}
+			tbl.mappings++
+			tbl.ranges = append(tbl.ranges, codeRange{fromCode, toCode, lastUnit, prefixStr})
 		}
 	}
 

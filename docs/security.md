@@ -23,7 +23,7 @@ See [`design/threat-model.md`](../design/threat-model.md) for the full threat an
 | XRef `/Prev` sections | `MaxXRefSections` | 1,024 | Long or cyclic `/Prev` chains |
 | Indirect ref depth | `MaxIndirectionDepth` | 64 | Cyclic `/Filter`, `/Length`, or `Details` references |
 | Page tree depth / count | `MaxPageTreeDepth` / `MaxPages` | 1,024 / 100,000 | Deep or cyclic `/Pages` trees |
-| CMap `bfrange` span / total | `MaxBFRangeSpan` / `MaxCMapEntries` | 65,536 / 131,072 | Crafted `<00000000> <FFFFFFFF>` CMap loops |
+| CMap `bfrange` span / total | `MaxBFRangeSpan` / `MaxCMapEntries` | 65,536 / 524,288 | Crafted `<00000000> <FFFFFFFF>` CMap loops |
 | XMP XML bounds | `MaxXMPBytes` / `MaxXMPDepth` / `MaxXMPNodes` | 4 MiB / 128 / 10,000 | Oversized, deeply nested, or entity-expanding XMP XML |
 
 ## Built-in structural protections
@@ -43,7 +43,7 @@ See [`design/threat-model.md`](../design/threat-model.md) for the full threat an
 
 ## Setting a worker budget
 
-Stream byte limits return an error even when ordinary decoding errors are tolerated. The parser checks the page count when it opens the document. Each use of a content stream counts toward a separate page-content budget equal to the document decode cap. Empty entries cost one byte. This also applies when an indirect object holds an array of streams. The default allows 100,000 pages and 128 MiB of page content.
+Stream byte limits return an error even when ordinary decoding errors are tolerated. The parser checks the page count when it opens the document. The parser decodes a shared stream once. Joining repeated stream references on a single page also counts against a per-page byte allowance equal to the document decode cap.
 
 Each ToUnicode mapping counts toward the CMap entry limit, including replacements. A destination can contain up to 256 UTF-8 bytes. Form extraction follows the configured indirect reference depth up to 64 nested forms.
 
@@ -51,4 +51,4 @@ For uploads, run parsing and extraction in a worker process with a memory limit 
 
 ## Work limits
 
-Parser configuration requires positive limits. The defaults allow 32 MiB per stream and 128 MiB of decoded data per document. PHP defaults to unlimited decoding. An empty Go `Config{}` selects the defaults. The parser checks up to 750,000 scanned tokens, 64 filters per stream, 256 marked-content levels and 10,000 form visits during page traversal. Document text and retained CMap targets each have a 16 MiB allowance. Counts reflect scanned resources, including forms that a page might never draw. Repeated document page traversals consume the same token and form allowances. Document text calls share the output allowance. Direct page and object accessors do not provide a separate deadline or an output-size guarantee.
+Parser configuration requires positive limits. The defaults allow 32 MiB per stream and 128 MiB of decoded data per document. PHP defaults to unlimited decoding. An empty Go `Config{}` selects the defaults. The parser counts up to 2,000,000 object parsing steps. Text extraction allows 1,000,000 content tokens per page and 32,000,000 per document call. The document text limit is 16 MiB per call. Page discovery checks up to 10,000 new forms per page and 100,000 distinct forms overall. Page order is cached. Later calls have independent extraction counters.

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -420,7 +421,7 @@ func TestSecurityConcurrentParsingRaceFree(t *testing.T) {
 				_ = doc.Details()
 				if pages, err := doc.Pages(); err == nil {
 					for _, pg := range pages {
-						_ = pg.DataTm()
+						_, _ = pg.DataTm()
 					}
 				}
 			}
@@ -442,7 +443,7 @@ func TestPageCollectionOptions(t *testing.T) {
 		kind   pdfparser.LimitKind
 	}{
 		{pdfparser.WithMaxPages(1), pdfparser.LimitPages},
-		{pdfparser.WithMaxTotalDecodedBytes(24), pdfparser.LimitTotalDecodedBytes},
+		{pdfparser.WithMaxTotalDecodedBytes(23), pdfparser.LimitTotalDecodedBytes},
 	} {
 		_, err := pdfparser.ParseBytes(pdf, tc.option)
 		var le *pdfparser.LimitError
@@ -450,7 +451,7 @@ func TestPageCollectionOptions(t *testing.T) {
 			t.Fatalf("wanted %v, got %v", tc.kind, err)
 		}
 	}
-	doc, err := pdfparser.ParseReader(bytes.NewReader(pdf), pdfparser.WithMaxInputBytes(1<<63-1), pdfparser.WithMaxPages(2), pdfparser.WithMaxTotalDecodedBytes(36))
+	doc, err := pdfparser.ParseReader(bytes.NewReader(pdf), pdfparser.WithMaxInputBytes(1<<63-1), pdfparser.WithMaxPages(2), pdfparser.WithMaxTotalDecodedBytes(24))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -533,7 +534,7 @@ func TestFormPosition(t *testing.T) {
 		t.Fatal(err)
 	}
 	pages, _ := doc.Pages()
-	if v := pages[0].DataTm(); len(v) != 1 || v[0].Text != "Main" {
+	if v, err := pages[0].DataTm(); err != nil || len(v) != 1 || v[0].Text != "Main" {
 		t.Fatal(v)
 	}
 }
@@ -629,5 +630,97 @@ func TestSharedInlineFont(t *testing.T) {
 	pages, err := doc.Pages()
 	if err != nil || len(pages) != 2 || pages[0].Font("F1") == nil || pages[0].Font("F1") != pages[1].Font("F1") {
 		t.Fatalf("shared font: %v", err)
+	}
+}
+
+func TestSharedPageResources(t *testing.T) {
+	for _, kind := range []string{"kerned", "forms"} {
+		t.Run(kind, func(t *testing.T) {
+			objects := map[int]string{1: "<< /Type /Catalog /Pages 2 0 R >>", 4: "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"}
+			var refs, draw, resources strings.Builder
+			for i := 0; i < 30; i++ {
+				objects[5+i] = makeStreamObj("/Type /XObject /Subtype /Form", []byte("BT (Sample) Tj ET"))
+				fmt.Fprintf(&resources, " /X%d %d 0 R", i, 5+i)
+				fmt.Fprintf(&draw, " /X%d Do", i)
+			}
+			objects[3] = "<< /Font << /F1 4 0 R >> /XObject <<" + resources.String() + " >> >>"
+			data := draw.String()
+			if kind == "kerned" {
+				data = "BT /F1 10 Tf " + strings.Repeat("[(Sample) -120 (words) -120 (with) -120 (kerning)] TJ T* ", 45) + "ET"
+			}
+			objects[35] = makeStreamObj("", []byte(data))
+			for i := 36; i < 536; i++ {
+				fmt.Fprintf(&refs, " %d 0 R", i)
+				objects[i] = "<< /Type /Page /Resources 3 0 R /Contents 35 0 R >>"
+			}
+			objects[2] = "<< /Type /Pages /Count 500 /Kids [" + refs.String() + "] >>"
+			doc, err := pdfparser.ParseBytes(buildMinimalTestPDF(objects, map[string]string{"Root": "1 0 R"}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 50; i++ {
+				pages, err := doc.Pages()
+				if err != nil || len(pages) != 500 || pages[499].PageNumber() != 499 {
+					t.Fatal(err)
+				}
+			}
+			text, err := doc.Text()
+			if err != nil || strings.Count(text, "Sample") < 15000 {
+				t.Fatalf("text %d %v", len(text), err)
+			}
+		})
+	}
+}
+
+// Set PDF_TEST_CHROMIUM to a Chromium executable to generate the print locally.
+func TestBrowserPrint(t *testing.T) {
+	chrome := os.Getenv("PDF_TEST_CHROMIUM")
+	if chrome == "" {
+		t.Skip("requires PDF_TEST_CHROMIUM")
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "print.html")
+	out := filepath.Join(dir, "print.pdf")
+	html := "<style>article{break-after:page}div{font:12px/18px sans-serif}</style>" + strings.Repeat("<article>"+strings.Repeat("<div>Sample browser print with words and punctuation.</div>", 45)+"</article>", 500)
+	if err := os.WriteFile(src, []byte(html), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command(chrome, "--headless", "--disable-background-networking", "--no-pdf-header-footer", "--user-data-dir="+dir, "--print-to-pdf="+out, "file://"+src).Run(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := pdfparser.ParseBytes(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages, err := doc.Pages()
+	if err != nil || len(pages) != 500 {
+		t.Fatal(len(pages), err)
+	}
+	text, err := doc.Text()
+	if err != nil || text == "" {
+		t.Fatal(err)
+	}
+}
+
+func TestMarkedPosition(t *testing.T) {
+	b := buildMinimalTestPDF(map[int]string{
+		1: "<< /Type /Catalog /Pages 2 0 R >>", 2: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		3: "<< /Type /Page /Contents 4 0 R >>", 4: makeStreamObj("", []byte("BT /Span << /ActualText (Visible) >> BDC (glyphs) Tj EMC ET")),
+	}, map[string]string{"Root": "1 0 R"})
+	doc, err := pdfparser.ParseBytes(append(b, make([]byte, 70000)...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages, err := doc.Pages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := pages[0].DataTm()
+	if err != nil || len(entries) != 1 || entries[0].Text != "Visible" {
+		t.Fatalf("entries %v, %v", entries, err)
 	}
 }

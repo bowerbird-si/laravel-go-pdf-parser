@@ -294,7 +294,7 @@ func decodeLZW(data []byte, streamLimit int64, budget *byteBudget, earlyChange i
 			break
 		}
 		if code == clearCode {
-			nextCode, codeWidth = initTable()
+			nextCode, codeWidth = 258, 9
 			prevCode = -1
 			continue
 		}

@@ -53,9 +53,9 @@ func FuzzParseContent(f *testing.F) {
 				if i >= 16 {
 					break
 				}
-				_ = pg.Text()
-				_ = pg.TextArray()
-				_ = pg.DataTm()
+				_, _ = pg.Text()
+				_, _ = pg.TextArray()
+				_, _ = pg.DataTm()
 			}
 		}
 	})

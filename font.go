@@ -14,6 +14,7 @@ import (
 type Font struct {
 	*Object
 	table        map[uint32]string
+	ranges       []codeRange
 	fromBytes    int
 	hasToUnicode bool
 	encodingObj  *Encoding
@@ -102,6 +103,7 @@ func (f *Font) initWithMaps(mapsByID map[string]*cmapTable) {
 			}
 			if tbl != nil {
 				f.table = tbl.entries
+				f.ranges = tbl.ranges
 				f.fromBytes = tbl.fromBytes
 				f.hasToUnicode = true
 			}
@@ -126,8 +128,17 @@ func (f *Font) initWithMaps(mapsByID map[string]*cmapTable) {
 			if f.doc != nil {
 				if id, ok := raw.RefID(); ok {
 					if obj := f.doc.ObjectByID(id); obj != nil && obj.header != nil {
-						enc := NewEncoding(f.doc, obj.header)
-						if err := enc.Init(); err == nil {
+						enc, known := f.doc.encCache[id]
+						if !known {
+							enc = NewEncoding(f.doc, obj.header)
+							if enc.Init() != nil {
+								enc = nil
+							}
+							if !f.doc.inited && f.doc.encCache != nil {
+								f.doc.encCache[id] = enc
+							}
+						}
+						if enc != nil {
 							f.encodingObj = enc
 							f.encodingName = enc.BaseEncoding()
 						}
@@ -209,7 +220,21 @@ func (f *Font) SetTable(table map[uint32]string) {
 		cp[k] = v
 	}
 	f.table = cp
+	f.ranges = nil
 	f.hasToUnicode = len(cp) > 0
+}
+
+func (f *Font) lookup(code uint32) (string, bool) {
+	if v, ok := f.table[code]; ok {
+		return v, true
+	}
+	for i := len(f.ranges) - 1; i >= 0; i-- {
+		r := f.ranges[i]
+		if code >= r.lo && code <= r.hi {
+			return r.prefix + Uchr(float64(r.base+code-r.lo)), true
+		}
+	}
+	return "", false
 }
 
 // TranslateChar looks up the raw byte sequence char in the font's translation table.
@@ -231,7 +256,7 @@ func (f *Font) TranslateChar(char []byte, useDefault bool) string {
 		code = (code << 8) | uint32(b)
 	}
 	if f.table != nil {
-		if s, ok := f.table[code]; ok {
+		if s, ok := f.lookup(code); ok {
 			return s
 		}
 	}
@@ -246,7 +271,8 @@ func (f *Font) TranslateChar(char []byte, useDefault bool) string {
 
 // DecodeContent decodes a raw PDF byte string (after literal/hex unescaping) to UTF-8.
 // PHP equivalent: Font::decodeContent($text).
-func (f *Font) DecodeContent(raw []byte) string {
+func (f *Font) DecodeContent(raw []byte) string { return f.decodeContent(raw, new(extraction)) }
+func (f *Font) decodeContent(raw []byte, x *extraction) string {
 	if len(raw) == 0 {
 		return ""
 	}
@@ -277,7 +303,10 @@ func (f *Font) DecodeContent(raw []byte) string {
 			for _, b := range chunk {
 				code = (code << 8) | uint32(b)
 			}
-			if mapped, ok := f.table[code]; ok {
+			if mapped, ok := f.lookup(code); ok {
+				if !x.accept(len(mapped)) {
+					return ""
+				}
 				sb.WriteString(mapped)
 				continue
 			}
@@ -319,6 +348,9 @@ type TextCommand struct {
 // applying the TJ word-spacing heuristic using Config.FontSpaceLimit.
 // PHP equivalent: Font::decodeText($commands, $fontFactor = 4).
 func (f *Font) DecodeText(commands []TextCommand, fontFactor float64) string {
+	return f.decodeText(commands, fontFactor, new(extraction))
+}
+func (f *Font) decodeText(commands []TextCommand, fontFactor float64, x *extraction) string {
 	if fontFactor == 0 {
 		fontFactor = 4
 	}
@@ -363,7 +395,11 @@ func (f *Font) DecodeText(commands []TextCommand, fontFactor float64) string {
 		for _, p := range slot.parts {
 			combined = append(combined, p...)
 		}
-		decoded := f.DecodeContent(combined)
+		before := x.output
+		decoded := f.decodeContent(combined, x)
+		if x.failure != nil || !x.accept(max(0, len(decoded)-(x.output-before))) {
+			return ""
+		}
 		decoded = strings.ReplaceAll(decoded, "\t", " ")
 		words = append(words, decoded)
 	}
@@ -474,6 +510,16 @@ func (f *Font) CalculateTextWidth(text string) (*float64, []string) {
 	for _, r := range text {
 		ch := string(r)
 		code, ok := reverse[ch]
+		if !ok {
+			for i := len(f.ranges) - 1; i >= 0; i-- {
+				span := f.ranges[i]
+				if span.prefix == "" && uint32(r) >= span.base && uint32(r)-span.base <= span.hi-span.lo {
+					code = int(span.lo + uint32(r) - span.base)
+					ok = true
+					break
+				}
+			}
+		}
 		if !ok || code < firstChar || code > lastChar {
 			missing = append(missing, ch)
 			continue

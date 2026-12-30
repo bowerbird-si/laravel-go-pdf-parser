@@ -9,17 +9,17 @@ PDF parsing handles untrusted binary documents where default-unlimited decompres
 
 ## Decisions
 
-1. **Bounded default `decode_memory_limit` (64 MiB per stream):**
+1. **Bounded default `decode_memory_limit` (32 MiB per stream):**
    - PHP's `Config` defaults `decodeMemoryLimit` to `0` (unlimited) for backward compatibility.
-   - Our packages default `decode_memory_limit` to **64 MiB** (`67_108_864` bytes) per stream, plus a per-document total cap `max_total_decoded_bytes` defaulting to **256 MiB** (`268_435_456` bytes).
-   - Callers who explicitly pass `0` (unlimited) or a custom byte limit can override both caps. Document this default difference under "Differences from PHP" in `README.md` (`config.decode_memory_limit` may be recorded as `diverged` with this security rationale if desired, while still honouring explicit caller-supplied values identically to PHP).
+   - Our packages default `decode_memory_limit` to **32 MiB** (`33_554_432` bytes) per stream, plus a per-document total cap `max_total_decoded_bytes` defaulting to **128 MiB** (`134_217_728` bytes).
+   - Callers can override both defaults with positive byte counts. Zero is invalid in parser configuration.
 2. **Stack-safe `max_nesting_depth`:**
    - Default `max_nesting_depth` matches `5000` when using an explicit heap stack for array/dictionary parsing (preferred, so 5000 levels never risks native thread stack overflow even on small worker thread stacks), OR defaults to a stack-safe ceiling (e.g. `512`) if recursive descent is used. An explicit heap-backed iterative parser is strongly recommended so both safety and exact PHP parity (`5000`) hold simultaneously.
 3. **Additional security caps with generous defaults:**
    - `max_xref_entries`: `1_000_000`
-   - `max_objects`: `500_000`
+   - `max_objects`: `100_000`
    - `max_xref_sections` (`/Prev` chain hops): `1024`
-   - `max_bfrange_span`: `65_536` (and max total CMap entries per font: `131_072`)
+   - `max_bfrange_span`: `65_536` (and max total CMap entries per document: `524_288`)
    - `max_xmp_bytes`: `4 MiB`, `max_xmp_depth`: `128`, `max_xmp_nodes`: `10_000`
    - These defaults never interfere with legitimate PDFs while stopping adversarial inputs cleanly with a typed `LimitExceeded` error.
 4. **In-memory `FlateDecode` fallback:**

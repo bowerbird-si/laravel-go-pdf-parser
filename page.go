@@ -21,23 +21,26 @@ func newPageFromObject(obj *Object) *Page {
 
 // Account for every stream use before concatenating page contents.
 func (p *Page) chargeContents(budget *byteBudget, work *workBudget) error {
-	seen := map[*Object]bool{}
+	if work.seen == nil {
+		work.seen = map[*Object]bool{}
+	}
 	pending := []*Header{p.header}
+	visits := 0
 	for len(pending) > 0 {
 		h := pending[len(pending)-1]
 		pending = pending[:len(pending)-1]
-		for _, o := range collectXObjectsFromHeader(h, p.doc) {
-			if o.kind != ObjectKindForm || seen[o] {
+		for _, o := range p.doc.forms[h] {
+			if work.seen[o] {
 				continue
 			}
-			seen[o] = true
-			if err := charge(&work.forms, 1, 10000, LimitForms); err != nil {
+			work.seen[o] = true
+			if err := charge(&visits, 1, 10000, LimitForms); err != nil {
+				return err
+			}
+			if err := charge(&work.forms, 1, 100000, LimitForms); err != nil {
 				return err
 			}
 			if err := budget.reserve(int64(len(o.content))); err != nil {
-				return err
-			}
-			if err := work.scan(o.content, false); err != nil {
 				return err
 			}
 			pending = append(pending, o.header)
@@ -47,9 +50,6 @@ func (p *Page) chargeContents(budget *byteBudget, work *workBudget) error {
 		var size int
 		if id, ok := el.RefID(); ok {
 			if obj := p.doc.ObjectByID(id); obj != nil {
-				if err := work.scan(obj.content, false); err != nil {
-					return err
-				}
 				size = len(obj.content)
 			}
 		}
@@ -132,7 +132,15 @@ func (p *Page) resolveContentStream() []byte {
 // ending with a single trailing space " " (matching PHP's Page::getText()).
 // Use [Document.Text] for trimmed page text joined by "\n\n".
 // PHP equivalent: Page::getText(?Page $page = null).
-func (p *Page) Text() string {
+func (p *Page) Text() (string, error) {
+	x := new(extraction)
+	s := p.text(x)
+	if x.failure != nil {
+		return "", x.failure
+	}
+	return s, nil
+}
+func (p *Page) text(x *extraction) string {
 	if p == nil {
 		return ""
 	}
@@ -147,29 +155,33 @@ func (p *Page) Text() string {
 	if p.id != "" {
 		visited[p.id] = struct{}{}
 	}
-	return extractTextFromStream(stream, p.Object, p, true, visited, 0)
+	return extractTextFromStream(stream, p.Object, p, true, visited, 0, x)
 }
 
 // TextArray extracts decoded text fragments from the page without positional
 // whitespace insertion.
 // PHP equivalent: Page::getTextArray(?Page $page = null).
-func (p *Page) TextArray() []string {
+func (p *Page) TextArray() ([]string, error) {
 	if p == nil {
-		return []string{}
+		return []string{}, nil
 	}
 	stream := p.resolveContentStream()
 	if len(stream) == 0 {
-		return []string{}
+		return []string{}, nil
 	}
 	visited := make(map[string]struct{})
 	if p.id != "" {
 		visited[p.id] = struct{}{}
 	}
-	parts := extractTextPartsFromStream(stream, p.Object, p, false, visited, 0)
-	if parts == nil {
-		return []string{}
+	x := new(extraction)
+	parts := extractTextPartsFromStream(stream, p.Object, p, false, visited, 0, x)
+	if x.failure != nil {
+		return nil, x.failure
 	}
-	return parts
+	if parts == nil {
+		return []string{}, nil
+	}
+	return parts, nil
 }
 
 // Details returns the page dictionary's details map.
@@ -280,10 +292,16 @@ func collectXObjectsFromHeader(hdr *Header, doc *Document) map[string]*Object {
 		return xobjs
 	}
 	if doc != nil && doc.xSets[xobjDict] != nil {
+		if !doc.inited {
+			doc.forms[hdr] = doc.forms[xobjDict]
+		}
 		return doc.xSets[xobjDict]
 	}
 	for _, key := range xobjDict.Keys() {
 		if obj, ok := xobjDict.Get(key).(*Object); ok && obj != nil {
+			if doc != nil && !doc.inited && doc.forms != nil && obj.kind == ObjectKindForm {
+				doc.forms[xobjDict] = append(doc.forms[xobjDict], obj)
+			}
 			xobjs[key] = obj
 			if cleaned := cleanResourceKey(key); cleaned != "" && !xobjDict.Has(cleaned) {
 				xobjs[cleaned] = obj
@@ -292,6 +310,7 @@ func collectXObjectsFromHeader(hdr *Header, doc *Document) map[string]*Object {
 	}
 	if doc != nil && !doc.inited && doc.xSets != nil {
 		doc.xSets[xobjDict] = xobjs
+		doc.forms[hdr] = doc.forms[xobjDict]
 	}
 	return xobjs
 }
@@ -407,20 +426,24 @@ func (p *Page) XObject(id string) *Object {
 
 // ExtractRawData returns all raw parsed commands from the page's content stream.
 // PHP equivalent: Page::extractRawData().
-func (p *Page) ExtractRawData() []Command {
+func (p *Page) ExtractRawData() ([]Command, error) {
 	if p == nil {
-		return nil
+		return nil, nil
 	}
-	return parseContentStreamCommands(p.resolveContentStream(), true)
+	return tokenize(p.resolveContentStream(), true, new(workBudget))
 }
 
 // ExtractDecodedRawData returns parsed commands with text operands decoded through
 // the active page font.
 // PHP equivalent: Page::extractDecodedRawData().
-func (p *Page) ExtractDecodedRawData() []Command {
-	raw := p.ExtractRawData()
+func (p *Page) ExtractDecodedRawData() ([]Command, error) {
+	raw, err := p.ExtractRawData()
+	if err != nil {
+		return nil, err
+	}
+	x := new(extraction)
 	if len(raw) == 0 {
-		return raw
+		return raw, nil
 	}
 	fonts, order := p.fontsWithOrder()
 	var currentFont *Font
@@ -443,21 +466,27 @@ func (p *Page) ExtractDecodedRawData() []Command {
 				}
 			}
 		} else if cmd.Operator == "Tj" || cmd.Operator == "TJ" || cmd.Operator == "'" || cmd.Operator == `"` {
-			cmd.Content = currentFont.DecodeText(cmd.operands, 4)
+			cmd.Content = currentFont.decodeText(cmd.operands, 4, x)
+			if x.failure != nil {
+				return nil, x.failure
+			}
 		}
 		out[i] = cmd
 	}
-	return out
+	return out, nil
 }
 
 // DataCommands returns positioning, graphics state, font, and text-showing commands
 // used by [Page.DataTm].
 // PHP equivalent: Page::getDataCommands().
-func (p *Page) DataCommands() []Command {
+func (p *Page) DataCommands() ([]Command, error) {
 	if p == nil {
-		return nil
+		return nil, nil
 	}
-	cmds := parseContentStreamCommands(p.resolveContentStream(), false)
+	cmds, err := tokenize(p.resolveContentStream(), false, new(workBudget))
+	if err != nil {
+		return nil, err
+	}
 	out := make([]Command, 0, len(cmds))
 	for _, cmd := range cmds {
 		switch cmd.Operator {
@@ -465,13 +494,21 @@ func (p *Page) DataCommands() []Command {
 			out = append(out, cmd)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // DataTm computes the 6-element transformation matrix and decoded text string
 // for each text-showing operator on the page.
 // PHP equivalent: Page::getDataTm(?array $dataCommands = null).
-func (p *Page) DataTm(dataCommands ...[]Command) []TextMatrix {
+func (p *Page) DataTm(dataCommands ...[]Command) ([]TextMatrix, error) {
+	x := new(extraction)
+	v := p.positions(x, dataCommands...)
+	if x.failure != nil {
+		return nil, x.failure
+	}
+	return v, nil
+}
+func (p *Page) positions(x *extraction, dataCommands ...[]Command) []TextMatrix {
 	if p == nil {
 		return []TextMatrix{}
 	}
@@ -479,10 +516,10 @@ func (p *Page) DataTm(dataCommands ...[]Command) []TextMatrix {
 	if len(dataCommands) > 0 && dataCommands[0] != nil {
 		cmds = dataCommands[0]
 	} else {
-		cmds = p.DataCommands()
+		cmds = x.commands(p.resolveContentStream())
 	}
 	positions := make(map[int]string)
-	extractCommands(cmds, p.Object, p, false, make(map[string]struct{}), 0, positions)
+	extractCommands(cmds, p.Object, p, false, make(map[string]struct{}), 0, positions, x)
 
 	includeFont := false
 	if p.doc != nil {
@@ -573,9 +610,9 @@ func (p *Page) DataTm(dataCommands ...[]Command) []TextMatrix {
 // coordinates fall within [x-xError, x+xError] and [y-yError, y+yError].
 // Returns an empty slice when both x and y are nil.
 // PHP equivalent: Page::getTextXY(?float $x, ?float $y, float $xError = 0, float $yError = 0).
-func (p *Page) TextXY(x, y *float64, xError, yError float64) []TextMatrix {
+func (p *Page) TextXY(x, y *float64, xError, yError float64) ([]TextMatrix, error) {
 	if p == nil || (x == nil && y == nil) {
-		return []TextMatrix{}
+		return []TextMatrix{}, nil
 	}
 	if xError < 0 {
 		xError = math.Abs(xError)
@@ -583,7 +620,10 @@ func (p *Page) TextXY(x, y *float64, xError, yError float64) []TextMatrix {
 	if yError < 0 {
 		yError = math.Abs(yError)
 	}
-	all := p.DataTm()
+	all, err := p.DataTm()
+	if err != nil {
+		return nil, err
+	}
 	var matched []TextMatrix
 	for _, entry := range all {
 		ex := entry.Matrix[4]
@@ -600,9 +640,9 @@ func (p *Page) TextXY(x, y *float64, xError, yError float64) []TextMatrix {
 		})
 	}
 	if matched == nil {
-		return []TextMatrix{}
+		return []TextMatrix{}, nil
 	}
-	return matched
+	return matched, nil
 }
 
 // PageNumber returns the 0-based index of this page in [Document.Pages], or -1 if detached.
@@ -611,14 +651,8 @@ func (p *Page) PageNumber() int {
 	if p == nil || p.doc == nil {
 		return -1
 	}
-	pages, err := p.doc.Pages()
-	if err != nil {
-		return -1
-	}
-	for idx, pg := range pages {
-		if pg == p || (p.id != "" && pg.id == p.id) {
-			return idx
-		}
+	if i, ok := p.doc.pageNumbers[p.id]; ok {
+		return i
 	}
 	return -1
 }
@@ -639,13 +673,13 @@ func (p *Page) IsFPDF() bool {
 // FPDFXObjectPage extracts text from a Form XObject attached to an FPDF/FPDI page
 // by resource name, returning "" if absent.
 // PHP equivalent: FPDF/FPDI XObject page extraction helpers.
-func (p *Page) FPDFXObjectPage(xobjectName string) string {
+func (p *Page) FPDFXObjectPage(xobjectName string) (string, error) {
 	if p == nil {
-		return ""
+		return "", nil
 	}
 	xobj := p.XObject(xobjectName)
 	if xobj == nil || xobj.kind != ObjectKindForm {
-		return ""
+		return "", nil
 	}
 	return xobj.Text(p)
 }
@@ -659,18 +693,17 @@ type PagesNode struct {
 // Pages traverses this /Pages node's /Kids array. When deep is true, nested /Pages
 // nodes are traversed recursively with cycle protection and /Resources /Font inheritance.
 // PHP equivalent: Pages::getPages($deep = false).
-func (pn *PagesNode) Pages(deep bool) []*Page {
+func (pn *PagesNode) Pages(deep bool) ([]*Page, error) {
 	if pn == nil || pn.doc == nil {
-		return nil
+		return nil, ErrMissingCatalog
 	}
 	ancestors := map[string]struct{}{}
 	if pn.id != "" {
 		ancestors[pn.id] = struct{}{}
 	}
 	var out []*Page
-	pn.doc.collectPagesFromNode(pn.Object, deep, ancestors, 0, nil, nil, &out)
-	if limit := pn.doc.cfg.MaxPages; limit > 0 && len(out) > limit {
-		out = out[:limit]
+	if err := pn.doc.collectPagesFromNode(pn.Object, deep, ancestors, 0, nil, nil, &out); err != nil {
+		return nil, err
 	}
-	return out
+	return pn.doc.checkedPages(out)
 }

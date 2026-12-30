@@ -22,17 +22,18 @@ func TestObjectStreamOrder(t *testing.T) {
 	}
 }
 func TestValueAllowance(t *testing.T) {
-	b := workBudget{values: 749999}
-	if err := b.scan([]byte("(first value)"), false); err != nil {
-		t.Fatal(err)
+	b := workBudget{values: objectLimit - 1}
+	parseValueIterative([]byte("1"), 0, nil, DefaultPDFWhitespaces, 32, true, &b)
+	if b.err() != nil {
+		t.Fatal(b.err())
 	}
-	if err := b.scan([]byte("next"), false); !errors.Is(err, ErrLimitExceeded) {
-		t.Fatal(err)
+	parseValueIterative([]byte("2"), 0, nil, DefaultPDFWhitespaces, 32, true, &b)
+	if !errors.Is(b.err(), ErrLimitExceeded) {
+		t.Fatal(b.err())
 	}
 }
 func TestMarkedContentLevels(t *testing.T) {
-	var b workBudget
-	if err := b.scan([]byte(strings.Repeat("/Tag BMC ", 257)), false); !errors.Is(err, ErrLimitExceeded) {
+	if _, err := tokenize([]byte(strings.Repeat("/Tag BMC ", 257)), false, new(workBudget)); err != nil {
 		t.Fatal(err)
 	}
 }

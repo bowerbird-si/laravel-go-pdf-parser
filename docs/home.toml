@@ -20,7 +20,7 @@ text = "Parse incremental /Prev xref tables, PDF 1.5 /Type /XRef streams with PN
 
 [[feature]]
 title = "Bounded security defaults"
-text = "Enforce streaming per-stream (64 MiB) and per-document (256 MiB) decode caps, heap-stacked nesting bounds, cycle/DAG guards, CMap span caps, and XXE-safe XMP parsing."
+text = "Enforce streaming per-stream (32 MiB) and per-document (128 MiB) decode caps, heap-stacked nesting bounds, cycle/DAG guards, CMap span caps, and XXE-safe XMP parsing."
 
 [[feature]]
 title = "Laravel for Go v0.7.0 adapter"

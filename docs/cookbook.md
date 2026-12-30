@@ -42,7 +42,8 @@ if err != nil || len(pages) == 0 {
 }
 
 rowY := 720.0
-matches := pages[0].TextXY(nil, &rowY, 0, 2.0)
+matches, err := pages[0].TextXY(nil, &rowY, 0, 2.0)
+if err != nil { return err }
 cells := make([]string, 0, len(matches))
 for _, m := range matches {
 	cells = append(cells, m.Text)

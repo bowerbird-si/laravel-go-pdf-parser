@@ -249,13 +249,13 @@ PDF files come from untrusted external uploads and third-party generators. Both 
 
 1. **Per-stream decode limit (`decode_memory_limit`):**
    - MUST be enforced **incrementally during decompression** for `FlateDecode`, `LZWDecode`, and `RunLengthDecode`, and checked on output size for `ASCIIHexDecode` and `ASCII85Decode`. Never decompress an entire stream into an unbounded buffer and check the size afterwards.
-   - Default in our packages: **64 MiB per stream** (configurable; callers may raise, lower, or explicitly disable for trusted local files if they opt in).
+   - Default in our packages: **32 MiB per stream** (configurable with a positive byte count).
    - Never write temporary files to disk during decompression (keep fallback raw DEFLATE decompression purely in memory).
 2. **Per-document total decoded memory cap (`max_total_decoded_bytes`):**
    - Maintain a cumulative byte counter across all streams decoded during a single `parse` call so thousands of small compressed streams cannot bypass the per-stream limit.
-   - Default: **256 MiB per document** (configurable).
+   - Default: **128 MiB per document** (configurable).
 3. **Input size bound (`max_input_bytes`):**
-   - Optional configurable cap on raw input PDF size (default e.g. **256 MiB**).
+   - Configurable cap on raw input PDF size (default **128 MiB**).
 4. **Image content discarding (`retain_image_content`):**
    - When `retain_image_content` is `false`, skip copying and decoding `/Type /XObject /Subtype /Image` stream bytes completely.
 
@@ -276,11 +276,11 @@ PDF files come from untrusted external uploads and third-party generators. Both 
 ### 4.3 Structural & Parsing Count Caps
 
 1. **XRef and object count caps:**
-   - Cap total cross-reference entries (`max_xref_entries`, default **1,000,000**) and total parsed indirect objects including those expanded from `/ObjStm` (`max_objects`, default **500,000**).
+   - Cap total cross-reference entries (`max_xref_entries`, default **1,000,000**) and total parsed indirect objects including those expanded from `/ObjStm` (`max_objects`, default **100,000**).
 2. **Object stream (`/ObjStm`) bounds:**
    - Validate `/First` and `/N` against decoded stream length; cap objects extracted from a single object stream; reject negative or out-of-range offsets without slicing panics.
 3. **`ToUnicode` CMap `bfrange` span cap:**
-   - Reject or cap any single `beginbfrange` entry whose range `char_to - char_from` exceeds **65,536** (and cap total CMap entries per font at **131,072**) so a crafted range like `<00000000> <FFFFFFFF> <0000>` cannot trigger a multi-billion iteration loop or OOM.
+   - Reject or cap any single `beginbfrange` entry whose range `char_to - char_from` exceeds **65,536** (and cap total CMap entries per document at **524,288**) so a crafted range like `<00000000> <FFFFFFFF> <0000>` cannot trigger a multi-billion iteration loop or OOM.
 4. **XMP XML bounds:**
    - Parse XMP with a safe XML reader that disables external entities / DTD expansion (no XXE, no billion-laughs entity expansion), caps XMP stream size (default **4 MiB**), caps XML nesting depth (default **128**), and caps total extracted property nodes (default **10,000**).
 5. **No sentinel-collision string unescaping:**
