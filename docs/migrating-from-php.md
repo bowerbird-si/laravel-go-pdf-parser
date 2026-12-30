@@ -73,10 +73,10 @@ details := doc.Details()
 
 ## Deliberate differences from PHP
 
-These five abilities are marked `diverged` in [`parity.toml`](../parity.toml):
+These six abilities are marked `diverged` in [`parity.toml`](../parity.toml):
 
 1. **Bounded default `DecodeMemoryLimit` (`config.decode_memory_limit`):**
-   PHP defaults `decodeMemoryLimit` to `0` (unlimited). Go defaults `DecodeMemoryLimit` to **64 MiB** per stream plus `MaxTotalDecodedBytes` of **256 MiB** per document to stop decompression bombs. Pass `pdfparser.WithDecodeMemoryLimit(0)` and `pdfparser.WithMaxTotalDecodedBytes(0)` if you explicitly need unlimited decoding for trusted local files.
+   Parser configuration requires positive limits. The defaults allow 32 MiB per stream and 128 MiB of decoded data per document. PHP defaults to unlimited decoding.
 2. **`ASCIIHexDecode` odd final hex digit before `>` (`filter.ascii_hex`):**
    Per ISO 32000-1 §7.4.2, an odd final hex digit before `>` is padded with a trailing `0` (`414>` decodes to `0x41 0x40`). PHP pads with a leading zero nibble (`0x41 0x04`).
 3. **`ASCII85Decode` standalone `z` shortcut (`filter.ascii85`):**
@@ -85,6 +85,8 @@ These five abilities are marked `diverged` in [`parity.toml`](../parity.toml):
    Literal strings `(...)` are unescaped in a single pass per ISO 32000-1 §7.3.4.2 with no sentinel collisions, so `\\` followed by a space produces `\ `. PHP's sequential replacement drops the backslash before a space.
 5. **PNG predictors in cross-reference streams (`xref.stream.png_predictor`)**
    The decoder uses reconstructed neighbouring bytes for Sub, Average and Paeth as specified in RFC 2083 section 6.
+6. **Catalog selection (`document.get_pages`)**
+   For incremental PDFs, the trailer’s `/Root` selects the catalog. A newer revision can replace or free an object. This can produce different pages from PHP when multiple catalogs remain in the file.
 
 ## Migration traps
 

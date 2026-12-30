@@ -20,15 +20,15 @@ const (
 	// PHP equivalent: Config::pdfWhitespacesRegex.
 	DefaultPDFWhitespacesRegex = `[\0\t\n\f\r ]`
 
-	// DefaultDecodeMemoryLimit is the default per-stream decompressed byte cap (64 MiB).
-	// PHP defaults to 0 (unlimited); this package enforces 64 MiB by default for safety.
-	DefaultDecodeMemoryLimit int64 = 64 * 1024 * 1024
+	// DefaultDecodeMemoryLimit is the default per-stream decompressed byte cap (32 MiB).
+	// PHP defaults to 0 (unlimited); this package enforces 32 MiB by default for safety.
+	DefaultDecodeMemoryLimit int64 = 32 * 1024 * 1024
 
-	// DefaultMaxTotalDecodedBytes is the default cumulative per-document decompressed byte cap (256 MiB).
-	DefaultMaxTotalDecodedBytes int64 = 256 * 1024 * 1024
+	// DefaultMaxTotalDecodedBytes is the default cumulative per-document decompressed byte cap (128 MiB).
+	DefaultMaxTotalDecodedBytes int64 = 128 * 1024 * 1024
 
-	// DefaultMaxInputBytes is the default raw PDF input size cap (256 MiB).
-	DefaultMaxInputBytes int64 = 256 * 1024 * 1024
+	// DefaultMaxInputBytes is the default raw PDF input size cap (128 MiB).
+	DefaultMaxInputBytes int64 = 128 * 1024 * 1024
 
 	// DefaultMaxNestingDepth is the default container nesting depth limit.
 	// PHP equivalent: Config::maxNestingDepth (5000).
@@ -38,7 +38,7 @@ const (
 	DefaultMaxXRefEntries = 1_000_000
 
 	// DefaultMaxObjects caps the total number of indirect objects extracted (including from ObjStm).
-	DefaultMaxObjects = 500_000
+	DefaultMaxObjects = 100_000
 
 	// DefaultMaxXRefSections caps the number of /Prev cross-reference sections followed.
 	DefaultMaxXRefSections = 1024
@@ -55,7 +55,7 @@ const (
 	// DefaultMaxBFRangeSpan caps the span of any single beginbfrange entry in a ToUnicode CMap.
 	DefaultMaxBFRangeSpan = 65_536
 
-	// DefaultMaxCMapEntries caps the total number of character mappings loaded for one font CMap.
+	// DefaultMaxCMapEntries caps the total number of character mappings loaded across the document.
 	DefaultMaxCMapEntries = 131_072
 
 	// DefaultMaxXMPBytes caps the size of an XMP metadata XML packet (4 MiB).
@@ -97,16 +97,16 @@ type Config struct {
 	RetainImageContent bool
 
 	// DecodeMemoryLimit caps decompressed output bytes for a single stream.
-	// Defaults to 64 MiB (DefaultDecodeMemoryLimit). Set to 0 to disable the per-stream cap.
+	// Defaults to 32 MiB (DefaultDecodeMemoryLimit). Must be positive.
 	// PHP equivalent: Config::getDecodeMemoryLimit() / setDecodeMemoryLimit().
 	DecodeMemoryLimit int64
 
 	// MaxTotalDecodedBytes caps cumulative decompressed bytes across all streams in a document.
-	// Defaults to 256 MiB (DefaultMaxTotalDecodedBytes). Set to 0 to disable.
+	// Defaults to 128 MiB (DefaultMaxTotalDecodedBytes). Must be positive.
 	MaxTotalDecodedBytes int64
 
 	// MaxInputBytes caps the raw input PDF byte length.
-	// Defaults to 256 MiB (DefaultMaxInputBytes). Set to 0 to disable.
+	// Defaults to 128 MiB (DefaultMaxInputBytes). Must be positive.
 	MaxInputBytes int64
 
 	// MaxNestingDepth caps nested array [...] and dictionary << ... >> depth (default 5000).
@@ -130,7 +130,7 @@ type Config struct {
 	// PHP equivalent: Parser::__construct(['ignore_missing_filter_decoders' => bool]).
 	IgnoreMissingFilterDecoders bool
 
-	// Security structural limits (default to DefaultMax* constants; must be >= 0).
+	// Security structural limits (default to DefaultMax* constants; must be positive).
 	MaxXRefEntries      int
 	MaxObjects          int
 	MaxXRefSections     int
@@ -176,52 +176,52 @@ func DefaultConfig() Config {
 	}
 }
 
-// Validate checks that all numeric limits in c are non-negative and valid.
+// Validate checks that all numeric limits in c are positive.
 func (c Config) Validate() error {
-	if c.DecodeMemoryLimit < 0 {
-		return fmt.Errorf("%w: decode_memory_limit must be >= 0", ErrInvalidOption)
+	if c.DecodeMemoryLimit <= 0 {
+		return fmt.Errorf("%w: decode_memory_limit must be positive", ErrInvalidOption)
 	}
-	if c.MaxTotalDecodedBytes < 0 {
-		return fmt.Errorf("%w: max_total_decoded_bytes must be >= 0", ErrInvalidOption)
+	if c.MaxTotalDecodedBytes <= 0 {
+		return fmt.Errorf("%w: max_total_decoded_bytes must be positive", ErrInvalidOption)
 	}
-	if c.MaxInputBytes < 0 {
-		return fmt.Errorf("%w: max_input_bytes must be >= 0", ErrInvalidOption)
+	if c.MaxInputBytes <= 0 {
+		return fmt.Errorf("%w: max_input_bytes must be positive", ErrInvalidOption)
 	}
-	if c.MaxNestingDepth < 0 {
-		return fmt.Errorf("%w: max_nesting_depth must be >= 0", ErrInvalidOption)
+	if c.MaxNestingDepth <= 0 {
+		return fmt.Errorf("%w: max_nesting_depth must be positive", ErrInvalidOption)
 	}
-	if c.MaxXRefEntries < 0 {
-		return fmt.Errorf("%w: max_xref_entries must be >= 0", ErrInvalidOption)
+	if c.MaxXRefEntries <= 0 {
+		return fmt.Errorf("%w: max_xref_entries must be positive", ErrInvalidOption)
 	}
-	if c.MaxObjects < 0 {
-		return fmt.Errorf("%w: max_objects must be >= 0", ErrInvalidOption)
+	if c.MaxObjects <= 0 {
+		return fmt.Errorf("%w: max_objects must be positive", ErrInvalidOption)
 	}
-	if c.MaxXRefSections < 0 {
-		return fmt.Errorf("%w: max_xref_sections must be >= 0", ErrInvalidOption)
+	if c.MaxXRefSections <= 0 {
+		return fmt.Errorf("%w: max_xref_sections must be positive", ErrInvalidOption)
 	}
-	if c.MaxIndirectionDepth < 0 {
-		return fmt.Errorf("%w: max_indirection_depth must be >= 0", ErrInvalidOption)
+	if c.MaxIndirectionDepth <= 0 {
+		return fmt.Errorf("%w: max_indirection_depth must be positive", ErrInvalidOption)
 	}
-	if c.MaxPageTreeDepth < 0 {
-		return fmt.Errorf("%w: max_page_tree_depth must be >= 0", ErrInvalidOption)
+	if c.MaxPageTreeDepth <= 0 {
+		return fmt.Errorf("%w: max_page_tree_depth must be positive", ErrInvalidOption)
 	}
-	if c.MaxPages < 0 {
-		return fmt.Errorf("%w: max_pages must be >= 0", ErrInvalidOption)
+	if c.MaxPages <= 0 {
+		return fmt.Errorf("%w: max_pages must be positive", ErrInvalidOption)
 	}
-	if c.MaxBFRangeSpan < 0 {
-		return fmt.Errorf("%w: max_bfrange_span must be >= 0", ErrInvalidOption)
+	if c.MaxBFRangeSpan <= 0 {
+		return fmt.Errorf("%w: max_bfrange_span must be positive", ErrInvalidOption)
 	}
-	if c.MaxCMapEntries < 0 {
-		return fmt.Errorf("%w: max_cmap_entries must be >= 0", ErrInvalidOption)
+	if c.MaxCMapEntries <= 0 {
+		return fmt.Errorf("%w: max_cmap_entries must be positive", ErrInvalidOption)
 	}
-	if c.MaxXMPBytes < 0 {
-		return fmt.Errorf("%w: max_xmp_bytes must be >= 0", ErrInvalidOption)
+	if c.MaxXMPBytes <= 0 {
+		return fmt.Errorf("%w: max_xmp_bytes must be positive", ErrInvalidOption)
 	}
-	if c.MaxXMPDepth < 0 {
-		return fmt.Errorf("%w: max_xmp_depth must be >= 0", ErrInvalidOption)
+	if c.MaxXMPDepth <= 0 {
+		return fmt.Errorf("%w: max_xmp_depth must be positive", ErrInvalidOption)
 	}
-	if c.MaxXMPNodes < 0 {
-		return fmt.Errorf("%w: max_xmp_nodes must be >= 0", ErrInvalidOption)
+	if c.MaxXMPNodes <= 0 {
+		return fmt.Errorf("%w: max_xmp_nodes must be positive", ErrInvalidOption)
 	}
 	return nil
 }
@@ -252,7 +252,7 @@ func applyOptions(base Config, opts []Option) (Config, error) {
 }
 
 // A struct literal can omit numeric limits. Apply defaults before options so
-// explicit byte limit options can still disable an individual cap.
+// explicit limit options are validated independently.
 func (c Config) withDefaults() Config {
 	if c.initialized {
 		return c
@@ -313,8 +313,7 @@ func (c Config) withDefaults() Config {
 }
 
 // WithConfig replaces the parser configuration with cfg. A struct literal
-// inherits omitted limits. To disable a byte cap, start with DefaultConfig
-// or pass the corresponding option after WithConfig.
+// inherits omitted limits. Explicit limits must be positive.
 // PHP equivalent: Parser::__construct($cfg, $config).
 func WithConfig(cfg Config) Option {
 	return optionFunc(func(c *Config) error {
@@ -368,7 +367,7 @@ func WithRetainImageContent(retain bool) Option {
 	})
 }
 
-// WithDecodeMemoryLimit sets the per-stream decompressed byte cap (0 disables the limit).
+// WithDecodeMemoryLimit sets the per-stream decompressed byte cap.
 // PHP equivalent: Config::setDecodeMemoryLimit().
 func WithDecodeMemoryLimit(limit int64) Option {
 	return optionFunc(func(c *Config) error {
@@ -377,7 +376,7 @@ func WithDecodeMemoryLimit(limit int64) Option {
 	})
 }
 
-// WithMaxTotalDecodedBytes sets the cumulative per-document decompressed byte cap (0 disables).
+// WithMaxTotalDecodedBytes sets the cumulative per-document decompressed byte cap.
 func WithMaxTotalDecodedBytes(limit int64) Option {
 	return optionFunc(func(c *Config) error {
 		c.MaxTotalDecodedBytes = limit
@@ -385,7 +384,7 @@ func WithMaxTotalDecodedBytes(limit int64) Option {
 	})
 }
 
-// WithMaxInputBytes sets the raw PDF input byte cap (0 disables).
+// WithMaxInputBytes sets the raw PDF input byte cap.
 func WithMaxInputBytes(limit int64) Option {
 	return optionFunc(func(c *Config) error {
 		c.MaxInputBytes = limit
@@ -470,7 +469,7 @@ func WithMaxBFRangeSpan(limit int) Option {
 	})
 }
 
-// WithMaxCMapEntries sets the maximum total CMap entries loaded for a single font.
+// WithMaxCMapEntries sets the maximum total CMap entries loaded across a document.
 func WithMaxCMapEntries(limit int) Option {
 	return optionFunc(func(c *Config) error {
 		c.MaxCMapEntries = limit

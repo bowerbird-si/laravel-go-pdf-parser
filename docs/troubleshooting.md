@@ -17,7 +17,7 @@ Diagnose common parsing failures, sentinel errors, encrypted PDFs, missing text,
 ## `ErrLimitExceeded` (`*pdfparser.LimitError`)
 
 - **Symptom:** Parsing or filter decoding fails with `errors.Is(err, pdfparser.ErrLimitExceeded)`.
-- **Cause:** A stream or document exceeded a configured security bound such as `decode_memory_limit` (64 MiB default), `max_total_decoded_bytes` (256 MiB default), `max_input_bytes`, `max_xref_entries`, or `max_objects`.
+- **Cause:** A stream or document exceeded a configured security bound such as `decode_memory_limit` (32 MiB default), `max_total_decoded_bytes` (128 MiB default), `max_input_bytes`, `max_xref_entries`, or `max_objects`.
 - **Fix:** Inspect `var le *pdfparser.LimitError; errors.As(err, &le)` to see `le.Kind`, `le.Limit`, and `le.Actual`. For trusted large documents, raise the specific cap with `WithDecodeMemoryLimit`, `WithMaxTotalDecodedBytes`, or `WithMaxInputBytes`.
 
 ## `ErrMissingCatalog`

@@ -291,11 +291,10 @@ func TestSecurityCMapBFRangeSpanCap(t *testing.T) {
 	}, map[string]string{"Root": "1 0 R"})
 
 	start := time.Now()
-	doc, err := pdfparser.ParseBytes(pdf)
-	if err != nil {
+	_, err := pdfparser.ParseBytes(pdf)
+	if !errors.Is(err, pdfparser.ErrLimitExceeded) {
 		t.Fatal(err)
 	}
-	_, _ = doc.Text()
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Fatalf("huge bfrange took too long: %v", elapsed)
 	}
@@ -477,7 +476,158 @@ func TestConfiguredLimits(t *testing.T) {
 	}
 	d.MaxInputBytes = 0
 	p, err = pdfparser.New(pdfparser.WithConfig(d))
-	if err != nil || p.Config().MaxInputBytes != 0 {
+	if !errors.Is(err, pdfparser.ErrInvalidOption) {
 		t.Fatalf("explicit input limit: %v", err)
+	}
+}
+
+func TestDateLiteral(t *testing.T) {
+	pdf := buildMinimalTestPDF(map[int]string{1: "<< /Type /Catalog /Pages 2 0 R >>",
+		2: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		3: "<< /Type /Page /Contents 4 0 R >>",
+		4: "(D:123é5)"}, map[string]string{"Root": "1 0 R"})
+	_, err := pdfparser.ParseBytes(pdf)
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPageDictionary(t *testing.T) {
+	pdf := buildMinimalTestPDF(map[int]string{1: "<< /Type /Catalog /Pages 2 0 R >>",
+		2: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		3: "<< /Type /Page /Contents 4 0 R >>",
+		4: "<< /1 5 0 R /2 5 0 R >>",
+		5: "<<  /Length 12 >>\nstream\nBT (A) Tj ET\nendstream"}, map[string]string{"Root": "1 0 R"})
+	_, err := pdfparser.ParseBytes(pdf, pdfparser.WithMaxTotalDecodedBytes(15))
+	if !errors.Is(err, pdfparser.ErrLimitExceeded) {
+		t.Fatalf("expected limit, got %v", err)
+	}
+}
+
+func TestTrailerRoot(t *testing.T) {
+	pdf := buildMinimalTestPDF(map[int]string{1: "<< /Type /Catalog /Pages 2 0 R >>",
+		2: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		3: "<< /Type /Page /Contents 4 0 R >>",
+		4: "<<  /Length 14 >>\nstream\nBT (One) Tj ET\nendstream",
+		5: "<< /Type /Catalog /Pages 6 0 R >>",
+		6: "<< /Type /Pages /Kids [7 0 R] /Count 1 >>",
+		7: "<< /Type /Page /Contents 8 0 R >>",
+		8: "<<  /Length 14 >>\nstream\nBT (Two) Tj ET\nendstream"}, map[string]string{"Root": "5 0 R"})
+	doc, err := pdfparser.ParseBytes(pdf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := doc.Text(); s != "Two" {
+		t.Fatal(s)
+	}
+}
+
+func TestFormPosition(t *testing.T) {
+	pdf := buildMinimalTestPDF(map[int]string{1: "<< /Type /Catalog /Pages 2 0 R >>",
+		2: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		3: "<< /Type /Page /Resources << /XObject << /F 5 0 R >> >> /Contents 4 0 R >>",
+		4: "<<  /Length 28 >>\nstream\n/F Do BT 1 2 Td (Main) Tj ET\nendstream",
+		5: "<< /Type /XObject /Subtype /Form /Length 15 >>\nstream\nBT (Form) Tj ET\nendstream"}, map[string]string{"Root": "1 0 R"})
+	doc, err := pdfparser.ParseBytes(pdf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages, _ := doc.Pages()
+	if v := pages[0].DataTm(); len(v) != 1 || v[0].Text != "Main" {
+		t.Fatal(v)
+	}
+}
+
+func TestPageTreeDepth(t *testing.T) {
+	pdf := buildMinimalTestPDF(map[int]string{1: "<< /Type /Catalog /Pages 2 0 R >>",
+		2: "<< /Type /Pages /Kids [4 0 R] >>",
+		3: "<< /Type /Page /Contents 4 0 R >>",
+		4: "<< /Type /Pages /Kids [5 0 R] >>",
+		5: "<< /Type /Pages /Kids [3 0 R] >>"}, map[string]string{"Root": "1 0 R"})
+	_, err := pdfparser.ParseBytes(pdf, pdfparser.WithConfig(func() pdfparser.Config { c := pdfparser.DefaultConfig(); c.MaxPageTreeDepth = 1; return c }()))
+	if !errors.Is(err, pdfparser.ErrLimitExceeded) {
+		t.Fatalf("expected limit, got %v", err)
+	}
+}
+
+func TestConfiguredPageCount(t *testing.T) {
+	pdf := buildMinimalTestPDF(map[int]string{1: "<< /Type /Catalog /Pages 2 0 R >>",
+		2: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		3: "<< /Type /Page /Contents 4 0 R >>",
+		4: "<<  /Length 0 >>\nstream\n\nendstream"}, map[string]string{"Root": "1 0 R"})
+	_, err := pdfparser.ParseBytes(pdf, pdfparser.WithMaxPages(0))
+	if err == nil {
+		t.Fatal("expected configuration error")
+	}
+}
+
+func TestFilterList(t *testing.T) {
+	pdf := buildMinimalTestPDF(map[int]string{1: "<< /Type /Catalog /Pages 2 0 R >>",
+		2: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		3: "<< /Type /Page /Contents 4 0 R >>",
+		4: "<< /Filter [" + strings.Repeat("/Unknown ", 65) + "] /Length 3 >>\nstream\nabc\nendstream"}, map[string]string{"Root": "1 0 R"})
+	_, err := pdfparser.ParseBytes(pdf)
+	if !errors.Is(err, pdfparser.ErrLimitExceeded) {
+		t.Fatalf("expected limit, got %v", err)
+	}
+}
+
+func TestMappingCount(t *testing.T) {
+	pdf := buildMinimalTestPDF(map[int]string{1: "<< /Type /Catalog /Pages 2 0 R >>",
+		2: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		3: "<< /Type /Page /Contents 4 0 R >>",
+		4: "<<  /Length 0 >>\nstream\n\nendstream",
+		5: "<< /Type /Font /Subtype /Type0 /ToUnicode 6 0 R >>",
+		6: "<<  /Length 35 >>\nstream\n1 beginbfchar\n<01> <0041>\nendbfchar\nendstream",
+		7: "<< /Type /Font /Subtype /Type0 /ToUnicode 8 0 R >>",
+		8: "<<  /Length 35 >>\nstream\n1 beginbfchar\n<01> <0041>\nendbfchar\nendstream"}, map[string]string{"Root": "1 0 R"})
+	_, err := pdfparser.ParseBytes(pdf, pdfparser.WithMaxCMapEntries(1))
+	if !errors.Is(err, pdfparser.ErrLimitExceeded) {
+		t.Fatalf("expected limit, got %v", err)
+	}
+}
+
+func TestCurrentRevision(t *testing.T) {
+	b := buildMinimalTestPDF(map[int]string{
+		1: "<< /Type /Catalog /Pages 2 0 R >>", 2: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		3: "<< /Type /Page /Contents 4 0 R >>", 4: makeStreamObj("", []byte("BT (Draft) Tj ET")),
+	}, map[string]string{"Root": "1 0 R"})
+	prev := bytes.Index(b, []byte("xref\n"))
+	b = fmt.Appendf(b, "xref\n4 1\n0000000000 00001 f \ntrailer\n<< /Size 5 /Root 1 0 R /Prev %d >>\nstartxref\n%d\n%%%%EOF\n", prev, len(b))
+	doc, err := pdfparser.ParseBytes(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text, err := doc.Text(); err != nil || text != "" {
+		t.Fatalf("current page %q, %v", text, err)
+	}
+}
+func TestResourceNames(t *testing.T) {
+	b := buildMinimalTestPDF(map[int]string{
+		1: "<< /Type /Catalog /Pages 2 0 R >>", 2: "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		3: "<< /Type /Page /Resources << /XObject << /1 5 0 R /F1 6 0 R >> >> /Contents 4 0 R >>",
+		4: makeStreamObj("", []byte("/1 Do")), 5: makeStreamObj("/Type /XObject /Subtype /Form", []byte("BT (One) Tj ET")), 6: makeStreamObj("/Type /XObject /Subtype /Form", []byte("BT (Other) Tj ET")),
+	}, map[string]string{"Root": "1 0 R"})
+	doc, err := pdfparser.ParseBytes(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text, err := doc.Text(); err != nil || text != "One" {
+		t.Fatalf("resource %q, %v", text, err)
+	}
+}
+
+func TestSharedInlineFont(t *testing.T) {
+	b := buildMinimalTestPDF(map[int]string{
+		1: "<< /Type /Catalog /Pages 2 0 R >>", 2: "<< /Type /Pages /Kids [3 0 R 3 0 R] /Count 2 >>",
+		3: "<< /Type /Page /Resources 4 0 R >>", 4: "<< /Font << /F1 << /Type /Font /Subtype /Type1 /Widths [10] >> >> >>",
+	}, map[string]string{"Root": "1 0 R"})
+	doc, err := pdfparser.ParseBytes(b, pdfparser.WithMaxCMapEntries(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages, err := doc.Pages()
+	if err != nil || len(pages) != 2 || pages[0].Font("F1") == nil || pages[0].Font("F1") != pages[1].Font("F1") {
+		t.Fatalf("shared font: %v", err)
 	}
 }

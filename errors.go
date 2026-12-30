@@ -61,6 +61,18 @@ var (
 // LimitKind identifies which security or resource limit was exceeded.
 type LimitKind string
 
+// LimitFilters caps the number of filter stages.
+const LimitFilters LimitKind = "max_filters"
+
+// LimitValues counts document and content tokens.
+const LimitValues LimitKind = "max_values"
+
+// LimitTextBytes counts UTF-8 output.
+const LimitTextBytes LimitKind = "max_text_bytes"
+
+// LimitForms counts form uses.
+const LimitForms LimitKind = "max_forms"
+
 // LimitKind values reported in [LimitError].
 const (
 	LimitInputBytes        LimitKind = "max_input_bytes"

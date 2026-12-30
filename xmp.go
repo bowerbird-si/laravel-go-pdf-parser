@@ -11,7 +11,13 @@ import (
 // External entities and DTD directives are ignored/rejected (no XXE or billion-laughs expansion).
 // Malformed XML or packets exceeding limits are silently ignored (returning nil) so document
 // parsing does not fail.
-func parseXMPPacket(raw string, cfg Config) map[string]any {
+func parseXMPPacket(raw string, cfg Config) map[string]any { return readPacket(raw, cfg, nil) }
+func readPacket(raw string, cfg Config, report *error) map[string]any {
+	record := func(kind LimitKind, limit, actual int64) {
+		if report != nil {
+			*report = &LimitError{Kind: kind, Limit: limit, Actual: actual}
+		}
+	}
 	if raw == "" {
 		return nil
 	}
@@ -20,6 +26,7 @@ func parseXMPPacket(raw string, cfg Config) map[string]any {
 		maxBytes = DefaultMaxXMPBytes
 	}
 	if int64(len(raw)) > maxBytes {
+		record(LimitXMPBytes, int64(maxBytes), int64(len(raw)))
 		return nil
 	}
 	maxDepth := cfg.MaxXMPDepth
@@ -85,10 +92,12 @@ func parseXMPPacket(raw string, cfg Config) map[string]any {
 
 		case xml.StartElement:
 			if len(stack) > maxDepth {
+				record(LimitXMPDepth, int64(maxDepth), int64(len(stack)))
 				return nil
 			}
 			nodeCount++
 			if nodeCount > maxNodes {
+				record(LimitXMPNodes, int64(maxNodes), int64(nodeCount))
 				return nil
 			}
 
@@ -169,6 +178,7 @@ func parseXMPPacket(raw string, cfg Config) map[string]any {
 					}
 					nodeCount++
 					if nodeCount > maxNodes {
+						record(LimitXMPNodes, int64(maxNodes), int64(nodeCount))
 						return nil
 					}
 					rootFields[aFull] = attr.Value

@@ -1,8 +1,10 @@
 package pdfparser
 
 import (
+	"errors"
 	"maps"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -13,9 +15,24 @@ type TypeIndex struct {
 	Subtype map[string]map[string]*Object
 }
 
+type fontSet struct {
+	fonts map[string]*Font
+	order []*Font
+}
+
 // Document represents a parsed PDF document, safe for concurrent read access after parsing.
 // PHP equivalent: Smalot\PdfParser\Document.
 type Document struct {
+	work       workBudget
+	workMu     sync.Mutex
+	fontSets   map[*Header]fontSet
+	xSets      map[*Header]map[string]*Object
+	initErr    error
+	mapsByID   map[string]*cmapTable
+	mappings   int
+	targets    int
+	widths     map[string][]*Element
+	inline     map[*Header]*Font
 	cfg        Config
 	trailer    *Header
 	objects    map[string]*Object
@@ -84,7 +101,7 @@ func (d *Document) ExtractXMPMetadata(xmlContent string) {
 	if d.xmp == nil {
 		d.xmp = make(map[string]any)
 	}
-	parsed := parseXMPPacket(xmlContent, d.cfg)
+	parsed := readPacket(xmlContent, d.cfg, &d.initErr)
 	if parsed == nil {
 		return
 	}
@@ -129,7 +146,11 @@ func (d *Document) Init() {
 		d.dictionary[typ] = idx
 	}
 
-	mapsByID := make(map[string]*cmapTable)
+	d.mapsByID = make(map[string]*cmapTable)
+	d.inline = make(map[*Header]*Font)
+	d.mappings = 0
+	d.targets = 0
+	d.widths = make(map[string][]*Element)
 	// Initialize encodings first, then fonts (so fonts referencing encoding objects see them ready).
 	for _, id := range d.objectIDs {
 		obj := d.objects[id]
@@ -140,10 +161,24 @@ func (d *Document) Init() {
 	for _, id := range d.objectIDs {
 		obj := d.objects[id]
 		if obj != nil && obj.font != nil {
-			obj.font.initWithMaps(mapsByID)
+			obj.font.initWithMaps(d.mapsByID)
+			if d.initErr != nil {
+				return
+			}
 		}
 	}
 
+	d.fontSets = make(map[*Header]fontSet)
+	d.xSets = make(map[*Header]map[string]*Object)
+	for _, obj := range d.objects {
+		if obj != nil && obj.header != nil && obj.header.Has("Resources") {
+			collectFontsFromHeader(obj.header, d)
+			collectXObjectsFromHeader(obj.header, d)
+			if d.initErr != nil {
+				return
+			}
+		}
+	}
 	d.details = d.buildDetails()
 	d.inited = true
 }
@@ -285,20 +320,29 @@ func (d *Document) Pages() ([]*Page, error) {
 	}
 
 	// 1. Catalog -> /Pages
+	root := d.trailer.GetObject("Root")
+	if _, ok := d.trailer.GetRaw("Root").RefID(); ok && root == nil {
+		return nil, ErrMissingCatalog
+	}
 	if d.HasObjectsByType("Catalog") {
 		for _, id := range d.objectIDs {
 			obj := d.objects[id]
-			if obj == nil || obj.Type() != "Catalog" {
+			if obj == nil || obj.Type() != "Catalog" || (root != nil && root != obj) {
 				continue
 			}
 			pagesObj := obj.header.GetObject("Pages")
+			if _, ok := obj.header.GetRaw("Pages").RefID(); ok && pagesObj == nil {
+				return d.checkedPages(nil)
+			}
 			if pagesObj != nil {
 				var out []*Page
 				visited := map[string]struct{}{}
 				if pagesObj.id != "" {
 					visited[pagesObj.id] = struct{}{}
 				}
-				d.collectPagesFromNode(pagesObj, true, visited, 0, nil, nil, &out)
+				if err := d.collectPagesFromNode(pagesObj, true, visited, 0, nil, nil, &out); err != nil {
+					return nil, err
+				}
 				return d.checkedPages(out)
 			}
 			break
@@ -318,7 +362,9 @@ func (d *Document) Pages() ([]*Page, error) {
 				continue
 			}
 			visited[id] = struct{}{}
-			d.collectPagesFromNode(obj, true, visited, 0, nil, nil, &out)
+			if err := d.collectPagesFromNode(obj, true, visited, 0, nil, nil, &out); err != nil {
+				return nil, err
+			}
 		}
 		return d.checkedPages(out)
 	}
@@ -347,9 +393,11 @@ func (d *Document) checkedPages(pages []*Page) ([]*Page, error) {
 		return nil, &LimitError{Kind: LimitPages, Limit: int64(d.cfg.MaxPages), Actual: int64(len(pages))}
 	}
 	if d.cfg.MaxTotalDecodedBytes > 0 {
+		d.workMu.Lock()
+		defer d.workMu.Unlock()
 		budget := &byteBudget{limit: d.cfg.MaxTotalDecodedBytes}
 		for _, page := range pages {
-			if err := page.chargeContents(budget); err != nil {
+			if err := page.chargeContents(budget, &d.work); err != nil {
 				return nil, err
 			}
 		}
@@ -357,16 +405,16 @@ func (d *Document) checkedPages(pages []*Page) ([]*Page, error) {
 	return pages, nil
 }
 
-func (d *Document) collectPagesFromNode(node *Object, deep bool, ancestors map[string]struct{}, depth int, inheritedFonts map[string]*Font, inheritedOrder []*Font, out *[]*Page) {
+func (d *Document) collectPagesFromNode(node *Object, deep bool, ancestors map[string]struct{}, depth int, inheritedFonts map[string]*Font, inheritedOrder []*Font, out *[]*Page) error {
 	if node == nil || node.header == nil {
-		return
+		return nil
 	}
 	maxDepth := d.cfg.MaxPageTreeDepth
 	if maxDepth <= 0 {
 		maxDepth = DefaultMaxPageTreeDepth
 	}
-	if depth >= maxDepth {
-		return
+	if depth > maxDepth {
+		return &LimitError{Kind: LimitPageTreeDepth, Limit: int64(maxDepth), Actual: int64(depth)}
 	}
 	maxPages := d.cfg.MaxPages
 	if maxPages <= 0 {
@@ -394,7 +442,7 @@ func (d *Document) collectPagesFromNode(node *Object, deep bool, ancestors map[s
 
 	for _, kid := range kids {
 		if len(*out) > maxPages {
-			return
+			return nil
 		}
 		id, ok := kid.RefID()
 		if !ok {
@@ -424,10 +472,13 @@ func (d *Document) collectPagesFromNode(node *Object, deep bool, ancestors map[s
 		case "Pages":
 			if deep {
 				ancestors[id] = struct{}{}
-				d.collectPagesFromNode(child, true, ancestors, depth+1, curFonts, curOrder, out)
+				if err := d.collectPagesFromNode(child, true, ancestors, depth+1, curFonts, curOrder, out); err != nil {
+					return err
+				}
 			}
 		}
 	}
+	return nil
 }
 
 // Text extracts plain text across the document's pages, trimming ASCII whitespace
@@ -449,7 +500,18 @@ func (d *Document) Text(pageLimit ...int) (string, error) {
 
 	var texts []string
 	for _, pg := range pages {
-		t := strings.Trim(pg.Text(), " \t\n\r\x00\x0B")
+		raw := pg.Text()
+		t := strings.Trim(raw, " \t\n\r\x00\x0B")
+		size := len(raw)
+		if len(texts) > 0 {
+			size += 2
+		}
+		d.workMu.Lock()
+		err := charge(&d.work.text, size, 16*1024*1024, LimitTextBytes)
+		d.workMu.Unlock()
+		if err != nil {
+			return "", err
+		}
 		if t != "" {
 			texts = append(texts, t)
 		}
@@ -507,6 +569,9 @@ func (d *Document) buildDetails() map[string]any {
 	if pages, err := d.Pages(); err == nil {
 		details["Pages"] = len(pages)
 	} else {
+		if errors.Is(err, ErrLimitExceeded) {
+			d.initErr = err
+		}
 		details["Pages"] = 0
 	}
 

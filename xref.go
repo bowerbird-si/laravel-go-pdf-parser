@@ -18,6 +18,7 @@ type xrefEntry struct {
 }
 
 type parsedPDFData struct {
+	work       workBudget
 	trailer    *Header
 	objects    map[string]*Object
 	objectList []string
@@ -58,6 +59,7 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 		}
 	}
 
+	var work workBudget
 	budget := &byteBudget{limit: cfg.MaxTotalDecodedBytes}
 	entries := make(map[string]xrefEntry)
 	visitedOffsets := make(map[int]struct{})
@@ -65,6 +67,7 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 	totalXRefEntries := 0
 	sections := 0
 
+	seenObjects := make(map[int]bool)
 	queue := []int{startXRefOffset}
 	for len(queue) > 0 {
 		off := queue[0]
@@ -87,18 +90,30 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 			return nil, fmt.Errorf("%w: xref offset %d out of bounds", ErrInvalidXRef, off)
 		}
 
+		section := make(map[string]xrefEntry)
 		p := skipWSAndComments(data, off, cfg.PDFWhitespaces)
 		if p < len(data) && hasKeywordAt(data, p, "xref", cfg.PDFWhitespaces) {
-			secTrailer, prevOffsets, err := parseClassicXRefSection(data, p, cfg, entries, &totalXRefEntries)
+			secTrailer, prevOffsets, err := parseClassicXRefSection(data, p, cfg, section, &totalXRefEntries)
 			if err != nil {
 				return nil, err
 			}
 			if trailer == nil {
 				trailer = extractTrailerFields(secTrailer)
 			}
+			if hybrid, ok := secTrailer.GetRaw("XRefStm").Int(); ok && hybrid >= 0 && hybrid < len(data) && len(prevOffsets) > 0 {
+				supplement := make(map[string]xrefEntry)
+				if _, _, err := parseXRefStreamSection(data, hybrid, cfg, budget, supplement, &totalXRefEntries); err != nil {
+					return nil, err
+				}
+				for id, e := range supplement {
+					section[id] = e
+				}
+				prevOffsets = prevOffsets[1:]
+				visitedOffsets[hybrid] = struct{}{}
+			}
 			queue = append(queue, prevOffsets...)
 		} else {
-			secTrailer, prevOffsets, err := parseXRefStreamSection(data, p, cfg, budget, entries, &totalXRefEntries)
+			secTrailer, prevOffsets, err := parseXRefStreamSection(data, p, cfg, budget, section, &totalXRefEntries)
 			if err != nil {
 				return nil, err
 			}
@@ -107,14 +122,19 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 			}
 			queue = append(queue, prevOffsets...)
 		}
+		for id, entry := range section {
+			if !seenObjects[entry.objNum] {
+				entries[id] = entry
+				seenObjects[entry.objNum] = true
+			}
+		}
 	}
-
 	if trailer == nil {
 		trailer = NewHeader(nil)
 	}
 
 	// Encryption gate (SPEC §3.1.4 & xref.encryption_detection).
-	if trailer.Has("Encrypt") && trailer.GetRaw("Encrypt").Kind() != ElementKindNull && !cfg.IgnoreEncryption {
+	if trailer.Has("Encrypt") && !cfg.IgnoreEncryption {
 		return nil, ErrEncryptedPDF
 	}
 
@@ -152,9 +172,9 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 	})
 
 	// Build raw offset lookup for indirect /Length and /Filter resolution during object decoding.
-	offsetByID := make(map[string]int, len(uncompressed))
+	offsetByID := &indirectIndex{offsets: make(map[string]int, len(uncompressed)), values: make(map[string]*Element)}
 	for _, e := range uncompressed {
-		offsetByID[fmt.Sprintf("%d_%d", e.objNum, e.genNum)] = e.offset
+		offsetByID.offsets[fmt.Sprintf("%d_%d", e.objNum, e.genNum)] = e.offset
 	}
 
 	objects := make(map[string]*Object)
@@ -181,6 +201,9 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 			continue
 		}
 		delete(ends, e.offset)
+		if err := work.scan(data[e.offset:end], true); err != nil {
+			return nil, err
+		}
 		hdr, stream, err := parseIndirectObjectAt(data, e.offset, end, cfg, budget, offsetByID, 0)
 		if err != nil {
 			if errors.Is(err, ErrLimitExceeded) || errors.Is(err, ErrFilterDecode) || errors.Is(err, ErrUnsupportedFilter) {
@@ -200,6 +223,9 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 		}
 
 		if objType == "ObjStm" {
+			if err := work.scan(stream.data, false); err != nil {
+				return nil, err
+			}
 			// Expand compressed objects from /ObjStm (SPEC §3.1.5 & xref.object_stream).
 			if err := expandObjectStream(hdr, stream.data, cfg, objects, compressedByStm[e.objNum], &xmpPackets); err != nil {
 				return nil, err
@@ -228,7 +254,7 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 	}
 	sortObjectIDs(ids)
 
-	return &parsedPDFData{
+	return &parsedPDFData{work: work,
 		trailer:    trailer,
 		objects:    objects,
 		objectList: ids,
@@ -263,6 +289,7 @@ func splitObjectID(id string) (int, int) {
 }
 
 func findLastStartXRef(data []byte, ws string) (int, bool) {
+	data = data[max(0, len(data)-65536):]
 	needle := []byte("startxref")
 	searchEnd := len(data)
 	for searchEnd > 0 {
@@ -270,7 +297,7 @@ func findLastStartXRef(data []byte, ws string) (int, bool) {
 		if idx < 0 {
 			return 0, false
 		}
-		p := skipWSAndComments(data, idx+len(needle), ws)
+		p := skipWSAndComments(data[:searchEnd], idx+len(needle), ws)
 		start := p
 		for p < len(data) && data[p] >= '0' && data[p] <= '9' {
 			p++
@@ -397,6 +424,10 @@ func parseClassicXRefSection(data []byte, pos int, cfg Config, entries map[strin
 			p = next + 1
 			*totalEntries++
 
+			if flag == 'f' {
+				sectionID := fmt.Sprintf("%d_0", firstObj+i)
+				entries[sectionID] = xrefEntry{objNum: firstObj + i}
+			}
 			if flag == 'n' && off > 0 {
 				objNum := firstObj + i
 				id := fmt.Sprintf("%d_%d", objNum, gen)
@@ -421,7 +452,7 @@ func parseClassicXRefSection(data []byte, pos int, cfg Config, entries map[strin
 		prevOffsets = append(prevOffsets, prev)
 	}
 	if xstm, ok := trailerHdr.GetRaw("XRefStm").Int(); ok && xstm >= 0 {
-		prevOffsets = append(prevOffsets, xstm)
+		prevOffsets = append([]int{xstm}, prevOffsets...)
 	}
 	return trailerHdr, prevOffsets, nil
 }
@@ -493,7 +524,7 @@ func parseXRefStreamSection(data []byte, pos int, cfg Config, budget *byteBudget
 			objNum := firstObj + i
 			switch f0 {
 			case 0:
-				// Free object.
+				entries[fmt.Sprintf("%d_0", objNum)] = xrefEntry{objNum: objNum}
 			case 1:
 				gen := int(f2)
 				id := fmt.Sprintf("%d_%d", objNum, gen)
@@ -553,7 +584,7 @@ type parsedStream struct {
 	remaining []string
 }
 
-func parseIndirectObjectAt(all []byte, offset, end int, cfg Config, budget *byteBudget, offsetByID map[string]int, depth int) (*Header, parsedStream, error) {
+func parseIndirectObjectAt(all []byte, offset, end int, cfg Config, budget *byteBudget, offsetByID *indirectIndex, depth int) (*Header, parsedStream, error) {
 	ws := cfg.PDFWhitespaces
 	data := all[:end]
 	_, _, afterObj, ok := parseObjHeader(data, offset, ws)
@@ -648,50 +679,20 @@ func parseIndirectObjectAt(all []byte, offset, end int, cfg Config, budget *byte
 	return hdr, stream, err
 }
 
-func resolveIndirectInt(data []byte, el *Element, cfg Config, offsetByID map[string]int, visited map[string]struct{}, depth int) int {
-	if el == nil || el.IsMissing() {
-		return -1
-	}
-	if v, ok := el.Int(); ok {
-		return v
-	}
-	if id, ok := el.RefID(); ok && offsetByID != nil {
-		maxDepth := cfg.MaxIndirectionDepth
-		if maxDepth <= 0 {
-			maxDepth = DefaultMaxIndirectionDepth
-		}
-		if depth >= maxDepth {
-			return -1
-		}
-		if _, seen := visited[id]; seen {
-			return -1
-		}
-		off, exists := offsetByID[id]
-		if !exists {
-			return -1
-		}
-		visited[id] = struct{}{}
-		defer delete(visited, id)
+type indirectIndex struct {
+	offsets map[string]int
+	values  map[string]*Element
+}
 
-		_, _, afterObj, ok := parseObjHeader(data, off, cfg.PDFWhitespaces)
-		if !ok {
-			return -1
-		}
-		if ref, _, ok := parseXRefRef(data, afterObj, nil, cfg.PDFWhitespaces); ok {
-			return resolveIndirectInt(data, ref, cfg, offsetByID, visited, depth+1)
-		}
-		val, _, ok := parseNumeric(data, afterObj, nil, cfg.PDFWhitespaces)
-		if !ok {
-			return -1
-		}
-		if v, ok := val.Int(); ok {
-			return v
-		}
+func resolveIndirectInt(data []byte, el *Element, cfg Config, index *indirectIndex, visited map[string]struct{}, depth int) int {
+	value := resolveIndirectElement(data, el, cfg, index, visited, depth)
+	if n, ok := value.Int(); ok {
+		return n
 	}
 	return -1
 }
 
-func resolveIndirectElement(data []byte, el *Element, cfg Config, offsetByID map[string]int, visited map[string]struct{}, depth int) *Element {
+func resolveIndirectElement(data []byte, el *Element, cfg Config, offsetByID *indirectIndex, visited map[string]struct{}, depth int) *Element {
 	if el == nil || el.IsMissing() {
 		return missingElement
 	}
@@ -709,7 +710,10 @@ func resolveIndirectElement(data []byte, el *Element, cfg Config, offsetByID map
 	if _, seen := visited[id]; seen {
 		return missingElement
 	}
-	off, exists := offsetByID[id]
+	if cached, ok := offsetByID.values[id]; ok {
+		return cached
+	}
+	off, exists := offsetByID.offsets[id]
 	if !exists {
 		return missingElement
 	}
@@ -725,12 +729,13 @@ func resolveIndirectElement(data []byte, el *Element, cfg Config, offsetByID map
 		return missingElement
 	}
 	if resolved.Kind() == ElementKindXRef {
-		return resolveIndirectElement(data, resolved, cfg, offsetByID, visited, depth+1)
+		resolved = resolveIndirectElement(data, resolved, cfg, offsetByID, visited, depth+1)
 	}
+	offsetByID.values[id] = resolved
 	return resolved
 }
 
-func decodeStreamFilters(data []byte, hdr *Header, raw []byte, cfg Config, budget *byteBudget, offsetByID map[string]int, depth int) (parsedStream, error) {
+func decodeStreamFilters(data []byte, hdr *Header, raw []byte, cfg Config, budget *byteBudget, offsetByID *indirectIndex, depth int) (parsedStream, error) {
 	visited := map[string]struct{}{}
 	filterEl := resolveIndirectElement(data, hdr.GetRaw("Filter"), cfg, offsetByID, visited, depth)
 
@@ -739,6 +744,9 @@ func decodeStreamFilters(data []byte, hdr *Header, raw []byte, cfg Config, budge
 	case ElementKindName:
 		filters = []string{filterEl.String()}
 	case ElementKindArray:
+		if n := len(filterEl.Array()); n > 64 {
+			return parsedStream{}, &LimitError{Kind: LimitFilters, Limit: 64, Actual: int64(n)}
+		}
 		for _, item := range filterEl.Array() {
 			r := resolveIndirectElement(data, item, cfg, offsetByID, visited, depth+1)
 			if r.Kind() == ElementKindName {
@@ -755,6 +763,9 @@ func decodeStreamFilters(data []byte, hdr *Header, raw []byte, cfg Config, budge
 		case ElementKindStruct:
 			parms = []*Header{dpEl.Header()}
 		case ElementKindArray:
+			if n := len(dpEl.Array()); n > 64 {
+				return parsedStream{}, &LimitError{Kind: LimitFilters, Limit: 64, Actual: int64(n)}
+			}
 			for _, item := range dpEl.Array() {
 				r := resolveIndirectElement(data, item, cfg, offsetByID, visited, depth+1)
 				if r.Kind() == ElementKindStruct {
@@ -766,6 +777,9 @@ func decodeStreamFilters(data []byte, hdr *Header, raw []byte, cfg Config, budge
 		}
 	}
 
+	if len(filters) > 64 {
+		return parsedStream{}, &LimitError{Kind: LimitFilters, Limit: 64, Actual: int64(len(filters))}
+	}
 	cur := raw
 	// Keep the undecoded suffix in its original order, including the failing stage.
 	finish := func(done int) (parsedStream, error) {
@@ -832,7 +846,7 @@ func decodeStreamFilters(data []byte, hdr *Header, raw []byte, cfg Config, budge
 	return finish(len(filters))
 }
 
-func expandObjectStream(hdr *Header, stream []byte, cfg Config, objects map[string]*Object, _ map[int]int, xmpPackets *[]string) error {
+func expandObjectStream(hdr *Header, stream []byte, cfg Config, objects map[string]*Object, owners map[int]int, xmpPackets *[]string) error {
 	nVal, okN := hdr.GetRaw("N").Int()
 	first, okF := hdr.GetRaw("First").Int()
 	if !okN || !okF || nVal <= 0 || first < 0 || first > len(stream) {
@@ -851,7 +865,7 @@ func expandObjectStream(hdr *Header, stream []byte, cfg Config, objects map[stri
 		relOff int
 		order  int
 	}
-	pairs := make([]pair, 0, nVal)
+	pairs := make([]pair, 0, min(nVal, first/4+1, 4096))
 	p := 0
 	prefix := stream[:first]
 	for i := range nVal {
@@ -884,11 +898,11 @@ func expandObjectStream(hdr *Header, stream []byte, cfg Config, objects map[stri
 			continue
 		}
 		end := len(body)
-		for j := i + 1; j < len(pairs); j++ {
-			if pairs[j].relOff > start && pairs[j].relOff <= len(body) {
-				end = pairs[j].relOff
-				break
-			}
+		if i+1 < len(pairs) {
+			end = min(end, pairs[i+1].relOff)
+		}
+		if index, ok := owners[pr.objNum]; !ok || index != pr.order || end <= start {
+			continue
 		}
 		slice := body[start:end]
 		objHdr, _, err := parseHeaderBytes(slice, 0, nil, cfg.PDFWhitespaces, cfg.MaxNestingDepth)

@@ -1,5 +1,7 @@
 # PDF parsing security
 
+Run untrusted PDFs in a separate worker with a memory limit and a deadline. Parser limits count specific operations and bytes. They do not guarantee a maximum process size or runtime.
+
 Understand the trust boundaries, default resource limits, cycle guards, XMP hardening, and application responsibilities when parsing untrusted PDFs.
 
 ## Trust boundaries
@@ -12,12 +14,12 @@ See [`design/threat-model.md`](../design/threat-model.md) for the full threat an
 
 | Limit | Config field | Default | Protects against |
 | --- | --- | --- | --- |
-| Raw input size | `MaxInputBytes` | 256 MiB | Unbounded upload or reader buffering |
-| Per-stream decode cap | `DecodeMemoryLimit` | 64 MiB | Single-stream Flate, LZW, or RLE decompression bombs |
-| Per-document decode cap | `MaxTotalDecodedBytes` | 256 MiB | Multi-stream cumulative memory amplification |
+| Raw input size | `MaxInputBytes` | 128 MiB | Unbounded upload or reader buffering |
+| Per-stream decode cap | `DecodeMemoryLimit` | 32 MiB | Single-stream Flate, LZW, or RLE decompression bombs |
+| Per-document decode cap | `MaxTotalDecodedBytes` | 128 MiB | Multi-stream cumulative memory amplification |
 | Container nesting depth | `MaxNestingDepth` | 5,000 (heap stack) | Stack overflow via deeply nested arrays or dictionaries |
 | XRef entry count | `MaxXRefEntries` | 1,000,000 | Million-entry cross-reference table CPU/memory exhaustion |
-| Total object count | `MaxObjects` | 500,000 | Object-count amplification via `/ObjStm` or xref tables |
+| Total object count | `MaxObjects` | 100,000 | Object-count amplification via `/ObjStm` or xref tables |
 | XRef `/Prev` sections | `MaxXRefSections` | 1,024 | Long or cyclic `/Prev` chains |
 | Indirect ref depth | `MaxIndirectionDepth` | 64 | Cyclic `/Filter`, `/Length`, or `Details` references |
 | Page tree depth / count | `MaxPageTreeDepth` / `MaxPages` | 1,024 / 100,000 | Deep or cyclic `/Pages` trees |
@@ -41,8 +43,12 @@ See [`design/threat-model.md`](../design/threat-model.md) for the full threat an
 
 ## Setting a worker budget
 
-Stream byte limits return an error even when ordinary decoding errors are tolerated. The parser checks the page count when it opens the document. Each use of a content stream counts toward a separate page-content budget equal to the document decode cap. Empty entries cost one byte. This also applies when an indirect object holds an array of streams. The default allows 100,000 pages and 256 MiB of page content.
+Stream byte limits return an error even when ordinary decoding errors are tolerated. The parser checks the page count when it opens the document. Each use of a content stream counts toward a separate page-content budget equal to the document decode cap. Empty entries cost one byte. This also applies when an indirect object holds an array of streams. The default allows 100,000 pages and 128 MiB of page content.
 
 Each ToUnicode mapping counts toward the CMap entry limit, including replacements. A destination can contain up to 256 UTF-8 bytes. Form extraction follows the configured indirect reference depth up to 64 nested forms.
 
 For uploads, run parsing and extraction in a worker process with a memory limit and a deadline. Terminate the worker if its deadline expires. The parser limits work by counting bytes, objects and references. It does not enforce a wall-clock deadline or interrupt a blocked file read.
+
+## Work limits
+
+Parser configuration requires positive limits. The defaults allow 32 MiB per stream and 128 MiB of decoded data per document. PHP defaults to unlimited decoding. An empty Go `Config{}` selects the defaults. The parser checks up to 750,000 scanned tokens, 64 filters per stream, 256 marked-content levels and 10,000 form visits during page traversal. Document text and retained CMap targets each have a 16 MiB allowance. Counts reflect scanned resources, including forms that a page might never draw. Repeated document page traversals consume the same token and form allowances. Document text calls share the output allowance. Direct page and object accessors do not provide a separate deadline or an output-size guarantee.

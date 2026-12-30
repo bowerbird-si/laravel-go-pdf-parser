@@ -1536,7 +1536,13 @@ func parseValueIterative(data []byte, pos int, doc *Document, ws string, maxDept
 			if hasKeywordAt(data, pos, "endobj", ws) || hasKeywordAt(data, pos, "stream", ws) {
 				return nil, pos, false
 			}
+			if data[pos] == '(' || data[pos] == '<' {
+				return nil, pos, false
+			}
 			pos++
+			for pos < len(data) && !strings.ContainsRune(ws+"()<>[]{}/%", rune(data[pos])) {
+				pos++
+			}
 			continue
 		}
 		pos = next

@@ -126,7 +126,7 @@ id = "config.decode_memory_limit"
 upstream = "Config::getDecodeMemoryLimit() / setDecodeMemoryLimit(int = 0)"
 status = "diverged"
 core = true
-reason = "Defaults to 64 MiB (67,108,864 bytes) per stream plus a 256 MiB per-document total cap instead of PHP's 0 (unlimited) to stop decompression-bomb memory exhaustion; explicit caller limits including 0 work identically to PHP."
+reason = "Parser configuration requires positive limits. The defaults allow 32 MiB per stream and 128 MiB of decoded data per document. PHP defaults to unlimited decoding."
 tests = [
   "conformance_test.go::TestConformanceSuite/config_errors/config-decode-memory-limit-allows",
   "conformance_test.go::TestConformanceSuite/config_errors/config-decode-memory-limit-caps",
@@ -323,9 +323,11 @@ tests = [
 [[ability]]
 id = "document.get_pages"
 upstream = "Document::getPages() and Pages::getPages(bool $deep = false)"
-status = "covered"
+status = "diverged"
+reason = "For incremental PDFs, the trailer’s `/Root` selects the catalog. A newer revision can replace or free an object. This can produce different pages from PHP when multiple catalogs remain in the file."
 core = true
 tests = [
+    "security_test.go::TestTrailerRoot",
   "conformance_test.go::TestConformanceSuite/document/document-pages-nested-tree",
   "conformance_test.go::TestConformanceSuite/document/document-pages-fallback-page-only",
   "conformance_test.go::TestConformanceSuite/document/document-pages-missing-catalog",

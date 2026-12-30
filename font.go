@@ -19,6 +19,7 @@ type Font struct {
 	encodingObj  *Encoding
 	encodingName string
 	initialized  bool
+	widths       []*Element
 }
 
 func newFontFromObject(obj *Object) *Font {
@@ -41,6 +42,30 @@ func (f *Font) initWithMaps(mapsByID map[string]*cmapTable) {
 		return
 	}
 
+	w := f.header.GetRaw("Widths")
+	if w.Kind() == ElementKindArray {
+		f.widths = w.Array()
+	}
+	shared := false
+	if id, ok := w.RefID(); ok && f.doc != nil {
+		f.widths, shared = f.doc.widths[id]
+		if !shared {
+			if obj := f.doc.ObjectByID(id); obj != nil && obj.header != nil {
+				for _, k := range obj.header.Keys() {
+					f.widths = append(f.widths, obj.header.GetRaw(k))
+				}
+			}
+			if !f.doc.inited && f.doc.widths != nil {
+				f.doc.widths[id] = f.widths
+			}
+		}
+	}
+	if !shared && f.doc != nil && !f.doc.inited {
+		if err := charge(&f.doc.mappings, len(f.widths), f.doc.cfg.MaxCMapEntries, LimitCMapEntries); err != nil {
+			f.doc.initErr = err
+			return
+		}
+	}
 	// Load /ToUnicode CMap if present.
 	if f.header.Has("ToUnicode") {
 		if tuObj := f.header.GetObject("ToUnicode"); tuObj != nil && len(tuObj.content) > 0 {
@@ -52,7 +77,27 @@ func (f *Font) initWithMaps(mapsByID map[string]*cmapTable) {
 			}
 			tbl, seen := mapsByID[tuObj.id]
 			if !seen {
-				tbl, _ = parseToUnicodeCMap(tuObj.content, maxSpan, maxEntries)
+				var err error
+				tbl, err = parseToUnicodeCMap(tuObj.content, maxSpan, maxEntries)
+				if f.doc != nil && !f.doc.inited {
+					if err != nil {
+						f.doc.initErr = err
+						return
+					}
+					if tbl != nil {
+						for _, v := range tbl.entries {
+							if err := charge(&f.doc.targets, len(v), 16*1024*1024, LimitTextBytes); err != nil {
+								f.doc.initErr = err
+								return
+							}
+						}
+						f.doc.mappings += tbl.mappings
+						if f.doc.mappings > maxEntries {
+							f.doc.initErr = &LimitError{Kind: LimitCMapEntries, Limit: int64(maxEntries), Actual: int64(f.doc.mappings)}
+							return
+						}
+					}
+				}
 				mapsByID[tuObj.id] = tbl
 			}
 			if tbl != nil {
@@ -389,19 +434,7 @@ func (f *Font) CalculateTextWidth(text string) (*float64, []string) {
 
 	firstChar, okFirst := f.header.GetRaw("FirstChar").Int()
 	lastChar, okLast := f.header.GetRaw("LastChar").Int()
-	widthsEl := f.header.GetRaw("Widths")
-	var widthArr []*Element
-	if widthsEl.Kind() == ElementKindArray {
-		widthArr = widthsEl.Array()
-	} else if widthsEl.Kind() == ElementKindXRef && f.doc != nil {
-		if id, ok := widthsEl.RefID(); ok {
-			if obj := f.doc.ObjectByID(id); obj != nil && obj.header != nil {
-				for _, k := range obj.header.Keys() {
-					widthArr = append(widthArr, obj.header.GetRaw(k))
-				}
-			}
-		}
-	}
+	widthArr := f.widths
 
 	if !okFirst || !okLast || len(widthArr) == 0 {
 		for _, r := range text {

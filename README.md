@@ -8,6 +8,8 @@ Independent Go implementation of the behaviour of [`smalot/pdfparser`](https://g
 
 The root `pdfparser` package imports only the Go standard library and extracts plain text, positioned text matrices, document structure, fonts, encodings, and `/Info` + XMP metadata under bounded default security limits. The `laravelpdfparser` subpackage integrates with Laravel for Go (`go.laravel.com` v0.7.0) for shared configuration and multipart upload parsing. Behaviour is verified against fixtures recorded by running the PHP package.
 
+Run untrusted PDFs in a separate worker with a memory limit and a deadline. Parser limits count specific operations and bytes. They do not guarantee a maximum process size or runtime.
+
 ## Quick start
 
 ```sh
@@ -67,14 +69,15 @@ Follows [smalot/pdfparser](https://github.com/smalot/pdfparser) 2.15.0 (commit `
 
 | Parity level | Abilities | Covered | Diverged | Planned | PHP fixtures | Last verified |
 | --- | --- | --- | --- | --- | --- | --- |
-| full | 71 | 66 | 5 | 0 | 144 | 2026-12-15 |
+| full | 71 | 65 | 6 | 0 | 144 | 2026-12-15 |
 
 Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/laravel-go-pdf-parser/blob/main/parity.toml), with the tests that cover it or the reason it differs.
 <!-- /kit:parity -->
 
 ## Differences from PHP
 
-- **Bounded default decode limits (`config.decode_memory_limit`):** PHP defaults `decodeMemoryLimit` to `0` (unlimited). This package defaults `DecodeMemoryLimit` to **64 MiB** per stream and `MaxTotalDecodedBytes` to **256 MiB** per document to stop decompression-bomb memory exhaustion; callers may pass `0` or another byte limit explicitly to match PHP.
+- For incremental PDFs, the trailer’s `/Root` selects the catalog. A newer revision can replace or free an object. This can produce different pages from PHP when multiple catalogs remain in the file.
+- **Bounded default decode limits (`config.decode_memory_limit`):** Parser configuration requires positive limits. The defaults allow 32 MiB per stream and 128 MiB of decoded data per document. PHP defaults to unlimited decoding.
 - **`ASCIIHexDecode` odd final hex digit (`filter.ascii_hex`):** Follows ISO 32000-1 §7.4.2 by padding an odd final hex digit before `>` with a trailing `0` (`414>` decodes to `0x41 0x40` instead of PHP's `0x41 0x04`).
 - **`ASCII85Decode` `z` shortcut (`filter.ascii85`):** Follows ISO 32000-1 §7.4.3 by expanding a standalone `z` at group position 0 into four zero bytes (`\x00\x00\x00\x00`) instead of returning an error.
 - **Single-pass literal string unescaping (`object.element.strings`):** Unescapes `(...)` literal strings in a single pass per ISO 32000-1 §7.3.4.2 with no sentinel collisions, preserving `\\` followed by a space as `\ ` where PHP drops the backslash.
@@ -111,7 +114,7 @@ Use `pdfparser.New(...)` with functional options (`WithDecodeMemoryLimit`, `With
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-32 tests · 144 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
+47 tests · 144 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

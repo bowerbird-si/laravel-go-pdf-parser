@@ -177,7 +177,7 @@ func runConformanceCase(t *testing.T, tc conformanceCase, pdfsDir string) {
 	// Intentional documented divergences per ADR 0002 & SPEC §4.3.5:
 	switch tc.ID {
 	case "config-all-defaults":
-		// ADR 0002 §1: DecodeMemoryLimit defaults to 64 MiB (67,108,864) instead of PHP's 0 (unlimited).
+		// ADR 0002 §1: DecodeMemoryLimit defaults to 32 MiB (33,554,432) instead of PHP's 0 (unlimited).
 		c := pdfparser.DefaultConfig()
 		if c.FontSpaceLimit != -50 || c.HorizontalOffset != " " ||
 			hex.EncodeToString([]byte(c.PDFWhitespaces)) != "00090a0c0d20" ||

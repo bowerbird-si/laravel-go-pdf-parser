@@ -1,7 +1,6 @@
 package pdfparser
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -50,7 +49,7 @@ func (p *Parser) ParseBytes(data []byte) (doc *Document, err error) {
 		return nil, err
 	}
 
-	doc = &Document{
+	doc = &Document{work: parsed.work,
 		cfg:        cfg,
 		trailer:    parsed.trailer,
 		objects:    parsed.objects,
@@ -60,11 +59,18 @@ func (p *Parser) ParseBytes(data []byte) (doc *Document, err error) {
 	}
 	for _, xmlPacket := range parsed.xmpPackets {
 		doc.ExtractXMPMetadata(xmlPacket)
+		if doc.initErr != nil {
+			return nil, doc.initErr
+		}
 	}
-	doc.Init()
-	if _, err := doc.Pages(); errors.Is(err, ErrLimitExceeded) {
+	if err := doc.work.details(doc); err != nil {
 		return nil, err
 	}
+	doc.Init()
+	if doc.initErr != nil {
+		return nil, doc.initErr
+	}
+
 	return doc, nil
 }
 

@@ -2,6 +2,7 @@ package pdfparser
 
 import (
 	"bytes"
+	"maps"
 	"math"
 	"strings"
 )
@@ -19,11 +20,36 @@ func newPageFromObject(obj *Object) *Page {
 }
 
 // Account for every stream use before concatenating page contents.
-func (p *Page) chargeContents(budget *byteBudget) error {
+func (p *Page) chargeContents(budget *byteBudget, work *workBudget) error {
+	seen := map[*Object]bool{}
+	pending := []*Header{p.header}
+	for len(pending) > 0 {
+		h := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		for _, o := range collectXObjectsFromHeader(h, p.doc) {
+			if o.kind != ObjectKindForm || seen[o] {
+				continue
+			}
+			seen[o] = true
+			if err := charge(&work.forms, 1, 10000, LimitForms); err != nil {
+				return err
+			}
+			if err := budget.reserve(int64(len(o.content))); err != nil {
+				return err
+			}
+			if err := work.scan(o.content, false); err != nil {
+				return err
+			}
+			pending = append(pending, o.header)
+		}
+	}
 	charge := func(el *Element) error {
 		var size int
 		if id, ok := el.RefID(); ok {
 			if obj := p.doc.ObjectByID(id); obj != nil {
+				if err := work.scan(obj.content, false); err != nil {
+					return err
+				}
 				size = len(obj.content)
 			}
 		}
@@ -184,6 +210,11 @@ func collectFontsFromHeader(hdr *Header, doc *Document) (map[string]*Font, []*Fo
 		return fonts, order
 	}
 
+	if doc != nil {
+		if cached, ok := doc.fontSets[fontDict]; ok {
+			return cached.fonts, cached.order
+		}
+	}
 	for _, key := range fontDict.Keys() {
 		var f *Font
 		switch v := fontDict.Get(key).(type) {
@@ -195,9 +226,17 @@ func collectFontsFromHeader(hdr *Header, doc *Document) (map[string]*Font, []*Fo
 				f.doc = doc
 			}
 		case *Header:
+			if doc != nil && doc.inline[v] != nil {
+				f = doc.inline[v]
+				break
+			}
 			obj := newObjectFromHeader("", v, nil, false)
 			obj.attachDoc(doc)
 			f = newFontFromObject(obj)
+			if doc != nil && !doc.inited && doc.inline != nil {
+				doc.inline[v] = f
+				f.initWithMaps(doc.mapsByID)
+			}
 		}
 		if f == nil {
 			continue
@@ -205,14 +244,17 @@ func collectFontsFromHeader(hdr *Header, doc *Document) (map[string]*Font, []*Fo
 		f.Init()
 		fonts[key] = f
 		order = append(order, f)
-		if cleaned := cleanResourceKey(key); cleaned != "" {
+		if cleaned := cleanResourceKey(key); cleaned != "" && !fontDict.Has(cleaned) {
 			fonts[cleaned] = f
 		}
+	}
+	if doc != nil && !doc.inited && doc.fontSets != nil {
+		doc.fontSets[fontDict] = fontSet{fonts, order}
 	}
 	return fonts, order
 }
 
-func collectXObjectsFromHeader(hdr *Header, _ *Document) map[string]*Object {
+func collectXObjectsFromHeader(hdr *Header, doc *Document) map[string]*Object {
 	xobjs := make(map[string]*Object)
 	if hdr == nil || !hdr.Has("Resources") {
 		return xobjs
@@ -237,13 +279,19 @@ func collectXObjectsFromHeader(hdr *Header, _ *Document) map[string]*Object {
 	if xobjDict == nil {
 		return xobjs
 	}
+	if doc != nil && doc.xSets[xobjDict] != nil {
+		return doc.xSets[xobjDict]
+	}
 	for _, key := range xobjDict.Keys() {
 		if obj, ok := xobjDict.Get(key).(*Object); ok && obj != nil {
 			xobjs[key] = obj
-			if cleaned := cleanResourceKey(key); cleaned != "" {
+			if cleaned := cleanResourceKey(key); cleaned != "" && !xobjDict.Has(cleaned) {
 				xobjs[cleaned] = obj
 			}
 		}
+	}
+	if doc != nil && !doc.inited && doc.xSets != nil {
+		doc.xSets[xobjDict] = xobjs
 	}
 	return xobjs
 }
@@ -344,7 +392,7 @@ func (p *Page) XObjects() map[string]*Object {
 	if p == nil {
 		return map[string]*Object{}
 	}
-	return collectXObjectsFromHeader(p.header, p.doc)
+	return maps.Clone(collectXObjectsFromHeader(p.header, p.doc))
 }
 
 // XObject returns an XObject by resource name, or nil if absent.
@@ -433,7 +481,8 @@ func (p *Page) DataTm(dataCommands ...[]Command) []TextMatrix {
 	} else {
 		cmds = p.DataCommands()
 	}
-	textArray := p.TextArray()
+	positions := make(map[int]string)
+	extractCommands(cmds, p.Object, p, false, make(map[string]struct{}), 0, positions)
 
 	includeFont := false
 	if p.doc != nil {
@@ -446,11 +495,10 @@ func (p *Page) DataTm(dataCommands ...[]Command) []TextMatrix {
 	tl := 0.0
 	fontID := "-1"
 	fontSize := "1"
-	textIdx := 0
 
 	var result []TextMatrix
 
-	for _, cmd := range cmds {
+	for ci, cmd := range cmds {
 		switch cmd.Operator {
 		case "q":
 			cmStack = append(cmStack, concatTm)
@@ -501,11 +549,7 @@ func (p *Page) DataTm(dataCommands ...[]Command) []TextMatrix {
 			if cmd.Operator == "'" || cmd.Operator == `"` {
 				tm[5] -= tl
 			}
-			txt := ""
-			if textIdx < len(textArray) {
-				txt = textArray[textIdx]
-			}
-			textIdx++
+			txt := positions[ci]
 			entry := TextMatrix{
 				Matrix: [6]float64(tm),
 				Text:   txt,

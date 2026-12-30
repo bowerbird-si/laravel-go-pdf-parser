@@ -115,7 +115,7 @@ func parseContentStreamCommands(stream []byte, keepAll bool) []Command {
 		case b == '(':
 			rawBody, next, ok := scanLiteralStringBounds(stream, pos)
 			if !ok {
-				pos++
+				pos = len(stream)
 				continue
 			}
 			operands = append(operands, csToken{kind: csTokString, text: string(rawBody)})
@@ -254,7 +254,7 @@ func scanContentArray(stream []byte, pos int, ws string) (csToken, int) {
 		case '(':
 			rawBody, next, ok := scanLiteralStringBounds(stream, pos)
 			if !ok {
-				pos++
+				pos = len(stream)
 				continue
 			}
 			items = append(items, TextCommand{Type: "(", Content: string(rawBody)})
@@ -580,7 +580,9 @@ func extractTextFromStream(stream []byte, resourceObj *Object, page *Page, withW
 }
 
 func extractTextPartsFromStream(stream []byte, resourceObj *Object, page *Page, withWhitespace bool, visited map[string]struct{}, depth int) []string {
-	commands := parseContentStreamCommands(stream, false)
+	return extractCommands(parseContentStreamCommands(stream, false), resourceObj, page, withWhitespace, visited, depth, nil)
+}
+func extractCommands(commands []Command, resourceObj *Object, page *Page, withWhitespace bool, visited map[string]struct{}, depth int, positions map[int]string) []string {
 	if len(commands) == 0 {
 		return nil
 	}
@@ -634,23 +636,15 @@ func extractTextPartsFromStream(stream []byte, resourceObj *Object, page *Page, 
 	var revBuf []string
 	var mcStack []mcEntry
 
+	var actual []int
+	reversed := 0
 	inActualText := func() *mcEntry {
-		for i := len(mcStack) - 1; i >= 0; i-- {
-			if mcStack[i].kind == mcActualText {
-				return &mcStack[i]
-			}
+		if len(actual) == 0 {
+			return nil
 		}
-		return nil
+		return &mcStack[actual[len(actual)-1]]
 	}
-	inReversed := func() bool {
-		for i := len(mcStack) - 1; i >= 0; i-- {
-			if mcStack[i].kind == mcReversedChars {
-				return true
-			}
-		}
-		return false
-	}
-
+	inReversed := func() bool { return reversed > 0 }
 	emitFragment := func(frag string, curX, curY, factorX, factorY float64) {
 		frag = stripCRAndLF(frag)
 		if !withWhitespace {
@@ -694,8 +688,8 @@ func extractTextPartsFromStream(stream []byte, resourceObj *Object, page *Page, 
 			}
 			piece = wsPrefix + frag
 			// Collapse leading double spaces/tabs (SPEC §3.6.4).
-			for strings.HasPrefix(piece, "  ") || strings.HasPrefix(piece, "\t ") || strings.HasPrefix(piece, " \t") || strings.HasPrefix(piece, "\t\t") {
-				piece = " " + piece[2:]
+			if trimmed := strings.TrimLeft(piece, " \t"); len(piece)-len(trimmed) > 1 {
+				piece = " " + trimmed
 			}
 		}
 
@@ -710,7 +704,7 @@ func extractTextPartsFromStream(stream []byte, resourceObj *Object, page *Page, 
 	decodeWithFallback := func(ops []TextCommand, factorX float64) string {
 		decoded := currentFont.DecodeText(ops, math.Abs(factorX))
 		if containsControlChars(decoded) && len(fontOrder) > 1 {
-			for _, alt := range fontOrder {
+			for _, alt := range fontOrder[:min(16, len(fontOrder))] {
 				if alt == nil || alt == currentFont {
 					continue
 				}
@@ -723,7 +717,7 @@ func extractTextPartsFromStream(stream []byte, resourceObj *Object, page *Page, 
 		return decoded
 	}
 
-	for _, cmd := range commands {
+	for ci, cmd := range commands {
 		switch cmd.Operator {
 		case "q":
 			cmStack = append(cmStack, cm)
@@ -802,6 +796,9 @@ func extractTextPartsFromStream(stream []byte, resourceObj *Object, page *Page, 
 
 			if at := inActualText(); at != nil {
 				if !at.hasPos {
+					if positions != nil {
+						positions[ci] = currentFont.DecodeContent(at.actualText)
+					}
 					at.hasPos = true
 					at.posX = curX
 					at.posY = curY
@@ -810,10 +807,14 @@ func extractTextPartsFromStream(stream []byte, resourceObj *Object, page *Page, 
 			}
 
 			frag := decodeWithFallback(cmd.operands, factorX)
+			if positions != nil {
+				positions[ci] = stripCRAndLF(frag)
+			}
 			emitFragment(frag, curX, curY, factorX, factorY)
 
 		case "BDC":
 			if cmd.hasActualText {
+				actual = append(actual, len(mcStack))
 				mcStack = append(mcStack, mcEntry{
 					kind:       mcActualText,
 					actualText: cmd.actualText,
@@ -827,6 +828,7 @@ func extractTextPartsFromStream(stream []byte, resourceObj *Object, page *Page, 
 			if tag == "ReversedChars" {
 				// Flush any existing reversed buffer cleanly.
 				revBuf = revBuf[:0]
+				reversed++
 				mcStack = append(mcStack, mcEntry{kind: mcReversedChars})
 			} else {
 				mcStack = append(mcStack, mcEntry{kind: mcOther})
@@ -841,6 +843,7 @@ func extractTextPartsFromStream(stream []byte, resourceObj *Object, page *Page, 
 
 			switch top.kind {
 			case mcActualText:
+				actual = actual[:len(actual)-1]
 				if len(top.actualText) > 0 {
 					curX := cm[4] + tm[4] + tdX
 					curY := cm[5] + tm[5] + tdY
@@ -853,6 +856,7 @@ func extractTextPartsFromStream(stream []byte, resourceObj *Object, page *Page, 
 					emitFragment(decoded, curX, curY, factorX, factorY)
 				}
 			case mcReversedChars:
+				reversed--
 				for _, frag := range revBuf {
 					outParts = append(outParts, reverseRunes(frag))
 				}
@@ -860,6 +864,9 @@ func extractTextPartsFromStream(stream []byte, resourceObj *Object, page *Page, 
 			}
 
 		case "Do":
+			if positions != nil {
+				continue
+			}
 			name := strings.TrimSpace(cmd.Content)
 			xobj := lookupXObject(xobjects, name)
 			limit := DefaultMaxIndirectionDepth
