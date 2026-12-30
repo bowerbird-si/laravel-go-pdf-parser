@@ -73,7 +73,7 @@ details := doc.Details()
 
 ## Deliberate differences from PHP
 
-These six abilities are marked `diverged` in [`parity.toml`](../parity.toml):
+These seven abilities are marked `diverged` in [`parity.toml`](../parity.toml):
 
 1. **Bounded default `DecodeMemoryLimit` (`config.decode_memory_limit`):**
    Parser configuration requires positive limits. The defaults allow 32 MiB per stream and 128 MiB of decoded data per document. PHP defaults to unlimited decoding.
@@ -87,6 +87,12 @@ These six abilities are marked `diverged` in [`parity.toml`](../parity.toml):
    The decoder uses reconstructed neighbouring bytes for Sub, Average and Paeth as specified in RFC 2083 section 6.
 6. **Catalog selection (`document.get_pages`)**
    For incremental PDFs, the trailer’s `/Root` selects the catalog. A newer revision can replace or free an object. This can produce different pages from PHP when multiple catalogs remain in the file.
+7. **Page text (`page.get_text`)**
+   The parser preserves mapped ligatures and characters outside the basic multilingual plane where PHP can return control bytes or `??`. It ignores PDF comments and stray operators inside text arrays. Inferred spaces, tabs and line breaks can differ, particularly in forms and rotated text. A text block keeps relative moves across `Tm` commands until the next `BT`. An indirect encoding dictionary with a base encoding and differences can map the space glyph to a no-break space.
+
+## Stream recovery
+
+A Flate stream ending at a sync flush can yield readable text without a final block. When the declared dimensions of a filtered image exceed the stream budget, check the remaining filters before using the encoded bytes.
 
 ## Migration traps
 

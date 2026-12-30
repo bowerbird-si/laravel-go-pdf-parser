@@ -234,6 +234,7 @@ func decodeNamedEncoding(name string, raw []byte) string {
 type encodingTable struct {
 	mapping    [256]rune
 	hasMapping [256]bool
+	sequences  *[256]string
 }
 
 func lazyEncoding(load func() [256]rune) func() *encodingTable {
@@ -262,6 +263,7 @@ type Encoding struct {
 	header       *Header
 	doc          *Document
 	baseEncoding string
+	indirect     bool
 	table        func() *encodingTable
 	initialized  bool
 }
@@ -317,7 +319,15 @@ func (e *Encoding) Init() error {
 			return original
 		}
 		t := *original
-		applyDifferences(&t.mapping, &t.hasMapping, arr)
+		t.applyDifferences(arr)
+		// In indirect encoding dictionaries PHP resolves the space glyph to NBSP.
+		if e.indirect && baseName != "" {
+			for i, cp := range t.mapping {
+				if cp == ' ' && t.hasMapping[i] {
+					t.mapping[i] = 0xa0
+				}
+			}
+		}
 		if t == *original {
 			return original
 		}
@@ -326,7 +336,8 @@ func (e *Encoding) Init() error {
 	return nil
 }
 
-func applyDifferences(mapping *[256]rune, hasMapping *[256]bool, diffs []*Element) {
+func (t *encodingTable) applyDifferences(diffs []*Element) {
+	mapping, hasMapping := &t.mapping, &t.hasMapping
 	code := 0
 	for _, el := range diffs {
 		if el == nil {
@@ -340,12 +351,22 @@ func applyDifferences(mapping *[256]rune, hasMapping *[256]bool, diffs []*Elemen
 		}
 		if el.Kind() == ElementKindName {
 			if code >= 0 && code < 256 {
-				if r, ok := glyphNameToRune(el.String()); ok {
+				name, _, _ := strings.Cut(el.String(), ".")
+				if t.sequences != nil {
+					t.sequences[code] = ""
+				}
+				if seq := glyphSequence(name); seq != "" {
+					if t.sequences == nil {
+						t.sequences = new([256]string)
+					}
+					t.sequences[code] = seq
+					hasMapping[code] = false
+				} else if r, ok := glyphNameToRune(el.String()); ok {
 					mapping[code] = r
 					hasMapping[code] = true
 				} else {
 					mapping[code] = rune(code)
-					hasMapping[code] = true
+					hasMapping[code] = false
 				}
 			}
 			code++
@@ -429,13 +450,33 @@ func (e *Encoding) DecodeBytes(raw []byte) string {
 	var sb strings.Builder
 	sb.Grow(len(raw))
 	for _, b := range raw {
-		if table != nil && table.hasMapping[b] {
+		if table != nil && table.sequences != nil && table.sequences[b] != "" {
+			sb.WriteString(table.sequences[b])
+		} else if table != nil && table.hasMapping[b] {
 			sb.WriteRune(table.mapping[b])
 		} else {
 			sb.WriteRune(rune(b))
 		}
 	}
 	return sb.String()
+}
+
+// Short composite glyph names such as f_f_i represent several letters.
+func glyphSequence(name string) string {
+	if len(name) < 3 || len(name) > 7 || len(name)%2 == 0 {
+		return ""
+	}
+	for i := 0; i < len(name); i++ {
+		b := name[i]
+		if i%2 == 1 {
+			if b != '_' {
+				return ""
+			}
+		} else if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z') {
+			return ""
+		}
+	}
+	return strings.ReplaceAll(name, "_", "")
 }
 
 // glyphNameToRune resolves a PostScript glyph name to its Unicode scalar value

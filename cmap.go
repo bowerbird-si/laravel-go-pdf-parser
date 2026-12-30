@@ -296,6 +296,11 @@ func parseBFRangeSection(section string, tbl *cmapTable, maxSpan, maxEntries int
 			continue
 		}
 
+		skipWS()
+		if strings.HasPrefix(section[i:], "<>") {
+			i += 2
+			continue
+		}
 		span := uint64(toCode) - uint64(fromCode)
 		if span >= uint64(maxSpan) {
 			return &LimitError{
@@ -374,8 +379,14 @@ func parseBFRangeSection(section string, tbl *cmapTable, maxSpan, maxEntries int
 					continue
 				}
 				lastUnit = uint32(v)
+				if lastUnit >= 0xdc00 && lastUnit <= 0xdfff && len(dstHex) >= 8 {
+					high, err := strconv.ParseUint(dstHex[len(dstHex)-8:len(dstHex)-4], 16, 16)
+					if err == nil && high >= 0xd800 && high <= 0xdbff {
+						prefixStr = decodeCMapDestHex(dstHex[:len(dstHex)-8])
+						lastUnit = uint32(utf16.DecodeRune(rune(high), rune(lastUnit)))
+					}
+				}
 			}
-
 			if tbl.mappings >= maxEntries {
 				return &LimitError{Kind: LimitCMapEntries, Limit: int64(maxEntries), Actual: int64(tbl.mappings + 1)}
 			}

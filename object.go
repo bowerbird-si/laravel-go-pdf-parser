@@ -73,7 +73,7 @@ func classifyObjectKind(hdr *Header) ObjectKind {
 		return ObjectKindEncoding
 	case "Font":
 		return ObjectKindFont
-	case "XObject":
+	case "", "XObject":
 		switch subtype {
 		case "Form":
 			return ObjectKindForm

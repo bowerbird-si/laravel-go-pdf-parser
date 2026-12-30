@@ -180,7 +180,16 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 	if cfg.MaxObjects > 0 && len(uncompressed) > cfg.MaxObjects {
 		return nil, &LimitError{Kind: LimitObjects, Limit: int64(cfg.MaxObjects), Actual: int64(len(uncompressed))}
 	}
-	sort.Slice(uncompressed, func(i, j int) bool { return uncompressed[i].offset < uncompressed[j].offset })
+	sort.Slice(uncompressed, func(i, j int) bool {
+		a, b := uncompressed[i], uncompressed[j]
+		if a.offset != b.offset {
+			return a.offset < b.offset
+		}
+		if a.objNum != b.objNum {
+			return a.objNum < b.objNum
+		}
+		return a.genNum < b.genNum
+	})
 	ends := make(map[int]int, len(uncompressed))
 	end := len(data)
 	for i := len(uncompressed) - 1; i >= 0; i-- {
@@ -190,6 +199,28 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 			end = off
 		}
 	}
+	// Prefer the actual object header when multiple entries share an offset.
+	unique := uncompressed[:0]
+	for i := 0; i < len(uncompressed); {
+		e := uncompressed[i]
+		j := i + 1
+		for j < len(uncompressed) && uncompressed[j].offset == e.offset {
+			j++
+		}
+		if end, ok := ends[e.offset]; ok && j > i+1 {
+			if num, gen, _, valid := parseObjHeader(data[:end], e.offset, cfg.PDFWhitespaces); valid {
+				for _, candidate := range uncompressed[i:j] {
+					if candidate.objNum == num && candidate.genNum == gen {
+						e = candidate
+						break
+					}
+				}
+			}
+		}
+		unique = append(unique, e)
+		i = j
+	}
+	uncompressed = unique
 	sort.Slice(uncompressed, func(i, j int) bool {
 		if uncompressed[i].objNum != uncompressed[j].objNum {
 			return uncompressed[i].objNum < uncompressed[j].objNum
@@ -438,6 +469,17 @@ func parseClassicXRefSection(data []byte, pos int, cfg Config, entries map[strin
 		p = next
 
 		for i := range count {
+			p = skipWSAndComments(data, p, ws)
+			if hasKeywordAt(data, p, "trailer", ws) {
+				break
+			}
+			if len(data)-p >= 18 && data[p+10] == 32 && data[p+16] == 32 && (data[p+17] == 'n' || data[p+17] == 'f') {
+				if _, err := strconv.Atoi(string(data[p : p+10])); err != nil {
+					p += 18
+					*totalEntries++
+					continue
+				}
+			}
 			off, next, ok := readIntToken(data, p, ws)
 			if !ok {
 				return nil, nil, fmt.Errorf("%w: malformed xref entry offset", ErrInvalidXRef)
@@ -446,7 +488,11 @@ func parseClassicXRefSection(data []byte, pos int, cfg Config, entries map[strin
 			if !ok {
 				return nil, nil, fmt.Errorf("%w: malformed xref entry generation", ErrInvalidXRef)
 			}
-			next = skipWSAndComments(data, next, ws)
+			flagPos := skipWSAndComments(data, next, ws)
+			if bytes.ContainsAny(data[next:flagPos], "\r\n") && flagPos < len(data) && data[flagPos] >= '0' && data[flagPos] <= '9' {
+				break
+			}
+			next = flagPos
 			if next >= len(data) || (data[next] != 'n' && data[next] != 'f') {
 				return nil, nil, fmt.Errorf("%w: malformed xref entry flag", ErrInvalidXRef)
 			}
@@ -481,7 +527,7 @@ func parseClassicXRefSection(data []byte, pos int, cfg Config, entries map[strin
 	}
 
 	var prevOffsets []int
-	if prev, ok := trailerHdr.GetRaw("Prev").Int(); ok && prev >= 0 {
+	if prev, ok := trailerHdr.GetRaw("Prev").Int(); ok && prev > 0 {
 		prevOffsets = append(prevOffsets, prev)
 	}
 	if xstm, ok := trailerHdr.GetRaw("XRefStm").Int(); ok && xstm >= 0 {
@@ -594,7 +640,7 @@ func parseXRefStreamSection(data []byte, pos int, cfg Config, budget *byteBudget
 	}
 
 	var prevOffsets []int
-	if prev, ok := hdr.GetRaw("Prev").Int(); ok && prev >= 0 {
+	if prev, ok := hdr.GetRaw("Prev").Int(); ok && prev > 0 {
 		prevOffsets = append(prevOffsets, prev)
 	}
 	return hdr, prevOffsets, nil
@@ -804,6 +850,30 @@ func resolveIndirectElement(data []byte, el *Element, cfg Config, offsetByID *in
 	return resolved
 }
 
+// Keep large image samples in their original representation for explicit decoding.
+func deferImage(h *Header, limit int64) bool {
+	if limit <= 0 || h.GetRaw("Subtype").String() != "Image" {
+		return false
+	}
+	w, _ := h.GetRaw("Width").Int()
+	height, _ := h.GetRaw("Height").Int()
+	bits, _ := h.GetRaw("BitsPerComponent").Int()
+	if w <= 0 || height <= 0 || bits <= 0 {
+		return false
+	}
+	channels := int64(1)
+	switch h.GetRaw("ColorSpace").String() {
+	case "DeviceRGB":
+		channels = 3
+	case "DeviceCMYK":
+		channels = 4
+	}
+	if limit > 1<<59 {
+		return false
+	}
+	return int64(w) > (limit*8)/int64(height)/channels/int64(bits)
+}
+
 func decodeStreamFilters(data []byte, hdr *Header, raw []byte, cfg Config, budget *byteBudget, offsetByID *indirectIndex, depth int) (parsedStream, error) {
 	visited := map[string]struct{}{}
 	var filters []string
@@ -871,7 +941,7 @@ func decodeStreamFilters(data []byte, hdr *Header, raw []byte, cfg Config, budge
 		}
 		return parsedStream{data: cur, present: true, remaining: filters[done:]}, nil
 	}
-	if len(filters) == 0 {
+	if len(filters) == 0 || deferImage(hdr, cfg.DecodeMemoryLimit) {
 		return finish(0)
 	}
 	for idx, f := range filters {

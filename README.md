@@ -69,7 +69,7 @@ Follows [smalot/pdfparser](https://github.com/smalot/pdfparser) 2.15.0 (commit `
 
 | Parity level | Abilities | Covered | Diverged | Planned | PHP fixtures | Last verified |
 | --- | --- | --- | --- | --- | --- | --- |
-| full | 71 | 65 | 6 | 0 | 144 | 2026-12-15 |
+| full | 71 | 64 | 7 | 0 | 144 | 2026-12-30 |
 
 Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/laravel-go-pdf-parser/blob/main/parity.toml), with the tests that cover it or the reason it differs.
 <!-- /kit:parity -->
@@ -114,7 +114,7 @@ Use `pdfparser.New(...)` with functional options (`WithDecodeMemoryLimit`, `With
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-71 tests · 144 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
+73 tests · 144 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

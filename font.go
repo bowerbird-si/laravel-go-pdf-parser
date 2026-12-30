@@ -140,6 +140,7 @@ func (f *Font) initWithMaps(mapsByID map[string]*cmapTable) {
 						enc, known := f.doc.encCache[id]
 						if !known {
 							enc = NewEncoding(f.doc, obj.header)
+							enc.indirect = true
 							if enc.Init() != nil {
 								enc = nil
 							}
@@ -275,7 +276,9 @@ func (f *Font) TranslateChar(char []byte, useDefault bool) string {
 		return "?"
 	}
 	if len(char) == 1 && f.encodingObj != nil && f.encodingObj.BaseEncoding() == "WinAnsiEncoding" {
-		return Uchr(float64(char[0]))
+		if cp, ok := f.encodingObj.TranslateChar(int(char[0])); ok {
+			return string(cp)
+		}
 	}
 	return string(char)
 }
@@ -295,6 +298,21 @@ func (x *extraction) result(s string) (string, error) {
 	}
 	return s, nil
 }
+
+// ActualText is a replacement string, independent of the selected font.
+func (f *Font) decodeActualText(raw []byte, x *extraction) string {
+	if !utf8.Valid(raw) {
+		return f.decodeContent(raw, x)
+	}
+	if x.failure == nil {
+		x.failure = charge(&x.decoded, 2*len(raw), x.decodeLimit, LimitTextDecodeBytes)
+	}
+	if x.failure != nil {
+		return ""
+	}
+	return string(raw)
+}
+
 func (f *Font) decodeContent(raw []byte, x *extraction) string {
 	if x.decodeLimit == 0 {
 		x.decodeLimit = 128 << 20
@@ -334,7 +352,7 @@ func (f *Font) decodeBytes(raw []byte, x *extraction) string {
 		if step <= 0 {
 			step = 1
 		}
-		hasDescendants := f.Object != nil && f.header != nil && f.header.Has("DescendantFonts")
+
 		var sb strings.Builder
 		for i := 0; i < len(raw); i += step {
 			end := i + step
@@ -353,17 +371,14 @@ func (f *Font) decodeBytes(raw []byte, x *extraction) string {
 				sb.WriteString(mapped)
 				continue
 			}
-			if hasDescendants {
-				sb.WriteString(decodeSingleByteTable(chunk, &winAnsiTable))
-			} else {
-				// Per SPEC §3.7 clarification: DecodeContent uses TranslateChar(chunk, false)
-				// so unmapped codes pass through raw bytes (or WinAnsi for single-byte WinAnsi fonts).
-				sb.WriteString(f.TranslateChar(chunk, false))
-			}
+			sb.WriteString(f.TranslateChar(chunk, false))
 		}
-		return sb.String()
+		s := sb.String()
+		if !utf8.ValidString(s) {
+			return string([]rune(s))
+		}
+		return s
 	}
-
 	// 3. Encoding dictionary or named encoding.
 	if f != nil {
 		if f.encodingObj != nil {

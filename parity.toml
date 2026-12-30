@@ -19,7 +19,7 @@ path = "testdata/conformance"
 
 [parity]
 level = "full"
-verified = 2026-12-15
+verified = 2026-12-30
 
 [[ability]]
 id = "parser.parse_content"
@@ -165,6 +165,7 @@ upstream = "Cross-reference table, /Prev incremental chains, and trailer diction
 status = "covered"
 core = true
 tests = [
+  "security_test.go::TestShortSubsection",
   "conformance_test.go::TestConformanceSuite/xref_objects/xref-incremental-text",
   "conformance_test.go::TestConformanceSuite/xref_objects/xref-incremental-details",
   "conformance_test.go::TestConformanceSuite/config_errors/parser-error-missing-startxref",
@@ -222,6 +223,7 @@ upstream = "FilterHelper::decodeFilter('FlateDecode', $data, $limit)"
 status = "covered"
 core = true
 tests = [
+  "security_test.go::TestFlateSyncFlush",
   "conformance_test.go::TestConformanceSuite/filters/filter-flate-valid",
   "conformance_test.go::TestConformanceSuite/filters/filter-flate-empty-error",
   "conformance_test.go::TestConformanceSuite/filters/filter-flate-invalid-error",
@@ -423,9 +425,11 @@ tests = ["abilities_test.go::TestDocumentSetObjectsTrailerAndPagesShallowDeep"]
 [[ability]]
 id = "page.get_text"
 upstream = "Page::getText(?Page $page = null): string"
-status = "covered"
+status = "diverged"
+reason = "Page text preserves Unicode ligatures and supplementary characters, ignores PDF comments and may place whitespace differently from PHP."
 core = true
 tests = [
+  "security_test.go::TestTextDecodingOptions",
   "conformance_test.go::TestConformanceSuite/page_text/page-text-simple",
   "conformance_test.go::TestConformanceSuite/page_text/page-text-contents-array",
   "conformance_test.go::TestConformanceSuite/layout_tm/layout-text-positioning",

@@ -15,6 +15,8 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 - Extract text per document and per page (`Text`, `TextArray`), with positions (`DataTm`) or from a spot on the page
   (`TextXY`).
 - Decode fonts with ToUnicode maps, the standard encodings and `/Differences`.
+- Restore the font on `Q`, read short cross-reference subsections and recover Flate text ending at a sync flush.
+- Leave oversized filtered images encoded when their declared dimensions exceed the stream limit.
 - Read the document information and XMP metadata.
 - Limits for memory, objects, values and text, on by default: 32 MiB per stream, 128 MiB of decoded data, 150,000
   objects and 14,000,000 content tokens per document.

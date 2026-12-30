@@ -149,7 +149,7 @@ func readBounded(r io.Reader, streamLimit int64, budget *byteBudget) ([]byte, er
 			out = append(out, buf[:n]...)
 			total += chunkLen
 		}
-		if err == io.EOF {
+		if err == io.EOF || (err == io.ErrUnexpectedEOF && len(out) > 0) {
 			return out, nil
 		}
 		if err != nil {
@@ -168,7 +168,7 @@ func decodeFlate(data []byte, streamLimit int64, budget *byteBudget) ([]byte, er
 	if zerr == nil {
 		out, rerr := readBounded(zr, streamLimit, budget)
 		cerr := zr.Close()
-		if rerr == nil && cerr == nil {
+		if rerr == nil && (cerr == nil || cerr == io.ErrUnexpectedEOF) {
 			return out, nil
 		}
 		if errors.Is(rerr, ErrLimitExceeded) {
@@ -183,7 +183,7 @@ func decodeFlate(data []byte, streamLimit int64, budget *byteBudget) ([]byte, er
 	fr := flate.NewReader(bytes.NewReader(data))
 	out, ferr := readBounded(fr, streamLimit, budget)
 	fcerr := fr.Close()
-	if ferr == nil && fcerr == nil {
+	if ferr == nil && (fcerr == nil || fcerr == io.ErrUnexpectedEOF) {
 		return out, nil
 	}
 	if errors.Is(ferr, ErrLimitExceeded) {
@@ -203,7 +203,7 @@ func decodeFlate(data []byte, streamLimit int64, budget *byteBudget) ([]byte, er
 		fr2 := flate.NewReader(bytes.NewReader(data[start:]))
 		out2, ferr2 := readBounded(fr2, streamLimit, budget)
 		fcerr2 := fr2.Close()
-		if ferr2 == nil && fcerr2 == nil {
+		if ferr2 == nil && (fcerr2 == nil || fcerr2 == io.ErrUnexpectedEOF) {
 			return out2, nil
 		}
 		if errors.Is(ferr2, ErrLimitExceeded) {

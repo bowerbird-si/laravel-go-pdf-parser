@@ -798,16 +798,24 @@ func TestPageWorkOptions(t *testing.T) {
 
 func TestTextDecodingOptions(t *testing.T) {
 	for _, tc := range []struct{ ops, want string }{
+		{"BI /W 1 /H 1 ID\n\xff EI BT (AB) Tj ET", "xy"},
+		{"BT /F1 12 Tf (AFB) Tj ET", "x\u00a0y"},
+		{"BT /F1 12 Tf 1 0 0 1 1 800 Tm (a) Tj 1 -770 Td (b) Tj 1 0 0 1 501 30 Tm (c) Tj ET", "a\nb\nc"},
+		{"BT /F1 12 Tf (CDE) Tj ET", "αφffi"},
+		{"BT /F1 12 Tf [(A) Tc (B) - (A)] TJ ET", "xyx"},
+		{"BT /F1 12 Tf /Span << /ActualText (AB) >> BDC (A) Tj EMC ET", "AB"},
 		{"BT /F1 12 Tf (AB) Tj ET", "xy"},
+		{"BT /F1 12 Tf (A B) Tj ET", "x\u00a0y"},
+		{"BT /F1 12 Tf (A) Tj q /F2 12 Tf (A) Tj Q (A) Tj ET", "xAx"},
 		{"/ReversedChars BMC BT (abc) Tj ET /ReversedChars BMC BT (def) Tj ET EMC EMC", "cbafed"},
 		{"/ReversedChars BMC BT (abc) Tj ET", "cba"},
 		{"/ReversedChars BMC BT (abc) Tj ET /X Do EMC", "cbafed"},
 	} {
 		data := buildMinimalTestPDF(map[int]string{
 			1: "<< /Type /Catalog /Pages 2 0 R >>", 2: "<< /Type /Pages /Kids [3 0 R 3 0 R] /Count 2 >>",
-			3: "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> /XObject << /X 8 0 R >> >> /Contents 4 0 R >>",
+			3: "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R /F2 << /Type /Font /Subtype /Type1 >> >> /XObject << /X 8 0 R >> >> /Contents 4 0 R >>",
 			4: makeStreamObj("", []byte(tc.ops)), 5: "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding 6 0 R >>",
-			6: "<< /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences 7 0 R >>", 7: "[65 /x /y]", 8: makeStreamObj("/Type /XObject /Subtype /Form", []byte("BT (def) Tj ET")),
+			6: "<< /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences 7 0 R >>", 7: "[65 /x /y /alpha /phi /f_f_i /space]", 8: makeStreamObj("/Subtype /Form", []byte("BT (def) Tj ET")),
 		}, map[string]string{"Root": "1 0 R"})
 		d, e := pdfparser.ParseBytes(data)
 		if e != nil {
@@ -947,5 +955,21 @@ func TestHybridRevisions(t *testing.T) {
 		if got, err := doc.Text(); err != nil || got != want {
 			t.Fatalf("shared %t got %q want %q (%v)", shared, got, want, err)
 		}
+	}
+}
+
+func TestFlateSyncFlush(t *testing.T) {
+	data := []byte{120, 156, 114, 10, 81, 208, 8, 78, 204, 45, 200, 73, 213, 84, 8, 201, 82, 112, 13, 1, 0, 0, 0, 255, 255}
+	got, err := pdfparser.DecodeFilter("FlateDecode", data, 256)
+	if err != nil || string(got) != "BT (Sample) Tj ET" {
+		t.Fatal(string(got), err)
+	}
+}
+
+func TestShortSubsection(t *testing.T) {
+	data := buildMinimalTestPDF(map[int]string{1: "<< /Type /Catalog /Pages 2 0 R >>", 2: "<< /Type /Pages /Kids [] /Count 0 >>"}, map[string]string{"Root": "1 0 R", "Prev": "0"})
+	data = bytes.Replace(data, []byte("65535 f \n"), []byte("65535 f \n1 2\n"), 1)
+	if _, err := pdfparser.ParseBytes(data); err != nil {
+		t.Fatal(err)
 	}
 }

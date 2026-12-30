@@ -49,8 +49,11 @@ func isBinaryContentStream(stream []byte) bool {
 	if idx := bytes.IndexByte(stream, '('); idx >= 0 && idx < end {
 		end = idx
 	}
-	if idx := bytes.Index(stream, []byte("ID ")); idx >= 0 && idx < end {
-		end = idx
+	for i := 0; i+2 < end; i++ {
+		if stream[i] == 'I' && stream[i+1] == 'D' && isWSByte(stream[i+2], DefaultPDFWhitespaces) {
+			end = i
+			break
+		}
 	}
 	prefix := stream[:end]
 	if !utf8.Valid(prefix) {
@@ -360,8 +363,6 @@ func scanContentArray(stream []byte, pos int, ws string, counter *workBudget) (c
 			w := string(stream[s:pos])
 			if isNumericWord(w) {
 				items = append(items, TextCommand{Type: "n", Content: w})
-			} else {
-				items = append(items, TextCommand{Type: "", Content: w})
 			}
 		}
 	}
@@ -616,11 +617,12 @@ const (
 )
 
 type mcEntry struct {
-	kind       mcKind
-	actualText []byte
-	hasPos     bool
-	posX       float64
-	posY       float64
+	kind             mcKind
+	actualText       []byte
+	hasPos           bool
+	posX             float64
+	posY             float64
+	factorX, factorY float64
 }
 
 func containsControlChars(s string) bool {
@@ -633,11 +635,13 @@ func containsControlChars(s string) bool {
 }
 
 func reverseRunes(s string) string {
-	runes := []rune(s)
+	body := strings.TrimLeft(s, " \t\n")
+	prefix := s[:len(s)-len(body)]
+	runes := []rune(body)
 	for i, j := 0, len(runes)-1; i < j; i, j = i+1, j-1 {
 		runes[i], runes[j] = runes[j], runes[i]
 	}
-	return string(runes)
+	return prefix + string(runes)
 }
 
 func stripCRAndLF(s string) string {
@@ -708,7 +712,12 @@ func extractCommands(commands []Command, resourceObj *Object, page *Page, withWh
 	currentFontSize := 1.0
 
 	cm := identityMatrix()
-	var cmStack []matrix6
+	type graphicsState struct {
+		matrix matrix6
+		font   *Font
+		size   float64
+	}
+	var cmStack []graphicsState
 	tm := identityMatrix()
 	tdX, tdY := 0.0, 0.0
 	tl := 0.0
@@ -743,7 +752,7 @@ func extractCommands(commands []Command, resourceObj *Object, page *Page, withWh
 		wsPrefix := ""
 		reversed := inReversed()
 		if hasPrevPos {
-			if math.Abs(curY-prevY) >= math.Abs(factorY)/4.0 && math.Abs(factorY) > 0 {
+			if math.Abs(curY-prevY) >= math.Abs(factorY)/4.0 && (factorY != 0 || curY != prevY) {
 				wsPrefix = "\n"
 			} else {
 				dx := curX - prevX
@@ -764,7 +773,7 @@ func extractCommands(commands []Command, resourceObj *Object, page *Page, withWh
 		}
 
 		var piece string
-		if reversed {
+		if reversed && wsPrefix != "\n" {
 			piece = frag + wsPrefix
 		} else {
 			if wsPrefix == " " && len(*target) > 0 && strings.HasSuffix((*target)[len(*target)-1], " ") {
@@ -772,8 +781,8 @@ func extractCommands(commands []Command, resourceObj *Object, page *Page, withWh
 			}
 			piece = wsPrefix + frag
 			// Collapse leading double spaces/tabs (SPEC §3.6.4).
-			if trimmed := strings.TrimLeft(piece, " \t"); len(piece)-len(trimmed) > 1 {
-				piece = " " + trimmed
+			if len(piece) >= 2 && (piece[0] == ' ' || piece[0] == '\t') && (piece[1] == ' ' || piece[1] == '\t') {
+				piece = " " + piece[2:]
 			}
 		}
 
@@ -811,18 +820,19 @@ func extractCommands(commands []Command, resourceObj *Object, page *Page, withWh
 		}
 		switch cmd.Operator {
 		case "q":
-			cmStack = append(cmStack, cm)
+			cmStack = append(cmStack, graphicsState{cm, currentFont, currentFontSize})
 
 		case "Q":
 			if len(cmStack) > 0 {
-				cm = cmStack[len(cmStack)-1]
+				saved := cmStack[len(cmStack)-1]
+				cm, currentFont, currentFontSize = saved.matrix, saved.font, saved.size
 				cmStack = cmStack[:len(cmStack)-1]
 			}
 
 		case "cm":
 			if vals, ok := parseFloatOperands(cmd.Content, 6); ok {
 				opM := matrix6{vals[0], vals[1], vals[2], vals[3], vals[4], vals[5]}
-				cm = mulMatrix(opM, cm)
+				cm = opM
 			}
 
 		case "BT":
@@ -847,8 +857,8 @@ func extractCommands(commands []Command, resourceObj *Object, page *Page, withWh
 
 		case "Tm":
 			if vals, ok := parseFloatOperands(cmd.Content, 6); ok {
+				// PHP keeps the accumulated Td offset until the next BT.
 				tm = matrix6{vals[0], vals[1], vals[2], vals[3], vals[4], vals[5]}
-				tdX, tdY = 0, 0
 			}
 
 		case "Td":
@@ -870,15 +880,11 @@ func extractCommands(commands []Command, resourceObj *Object, page *Page, withWh
 			}
 
 		case "T*":
-			tdX = 0
 			tdY -= tl
-			prevX = 0
 
 		case "Tj", "TJ", "'", `"`:
 			if cmd.Operator == "'" || cmd.Operator == `"` {
-				tdX = 0
 				tdY -= tl
-				prevX = 0
 			}
 			curX := cm[4] + tm[4] + tdX
 			curY := cm[5] + tm[5] + tdY
@@ -888,11 +894,12 @@ func extractCommands(commands []Command, resourceObj *Object, page *Page, withWh
 			if at := inActualText(); at != nil {
 				if !at.hasPos {
 					if positions != nil {
-						positions[ci] = currentFont.decodeContent(at.actualText, x)
+						positions[ci] = currentFont.decodeActualText(at.actualText, x)
 					}
 					at.hasPos = true
 					at.posX = curX
 					at.posY = curY
+					at.factorX, at.factorY = factorX, factorY
 				}
 				continue
 			}
@@ -945,7 +952,10 @@ func extractCommands(commands []Command, resourceObj *Object, page *Page, withWh
 					}
 					factorX := -currentFontSize * (tm[0] + tm[2])
 					factorY := currentFontSize * (tm[1] + tm[3])
-					decoded := currentFont.decodeContent(top.actualText, x)
+					if top.hasPos {
+						factorX, factorY = top.factorX, top.factorY
+					}
+					decoded := currentFont.decodeActualText(top.actualText, x)
 					emitFragment(decoded, curX, curY, factorX, factorY)
 				}
 			case mcReversedChars:
@@ -962,6 +972,9 @@ func extractCommands(commands []Command, resourceObj *Object, page *Page, withWh
 			}
 			name := strings.TrimSpace(cmd.Content)
 			xobj := lookupXObject(xobjects, name)
+			if xobj == nil && page != nil && resourceObj != page.Object && len(xobjects) != 0 {
+				xobj = lookupXObject(collectXObjectsFromHeader(page.header, page.doc), name)
+			}
 			limit := DefaultMaxIndirectionDepth
 			if page != nil && page.doc != nil && page.doc.cfg.MaxIndirectionDepth > 0 {
 				limit = min(limit, page.doc.cfg.MaxIndirectionDepth)
