@@ -18,6 +18,39 @@ func newPageFromObject(obj *Object) *Page {
 	return &Page{Object: obj}
 }
 
+// Account for every stream use before concatenating page contents.
+func (p *Page) chargeContents(budget *byteBudget) error {
+	charge := func(el *Element) error {
+		var size int
+		if id, ok := el.RefID(); ok {
+			if obj := p.doc.ObjectByID(id); obj != nil {
+				size = len(obj.content)
+			}
+		}
+		return budget.reserve(int64(max(1, size)))
+	}
+	raw := p.header.GetRaw("Contents")
+	if raw.Kind() == ElementKindArray {
+		for _, el := range raw.Array() {
+			if err := charge(el); err != nil {
+				return err
+			}
+		}
+	} else if obj := p.header.GetObject("Contents"); obj != nil {
+		if obj.hasContent {
+			return charge(raw)
+		}
+		if obj.header != nil {
+			for _, k := range obj.header.Keys() {
+				if err := charge(obj.header.GetRaw(k)); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
 // resolveContentStream resolves and concatenates the page's /Contents stream(s).
 func (p *Page) resolveContentStream() []byte {
 	if p == nil || p.header == nil || !p.header.Has("Contents") {
@@ -88,7 +121,7 @@ func (p *Page) Text() string {
 	if p.id != "" {
 		visited[p.id] = struct{}{}
 	}
-	return extractTextFromStream(stream, p.Object, p, true, visited)
+	return extractTextFromStream(stream, p.Object, p, true, visited, 0)
 }
 
 // TextArray extracts decoded text fragments from the page without positional
@@ -106,7 +139,7 @@ func (p *Page) TextArray() []string {
 	if p.id != "" {
 		visited[p.id] = struct{}{}
 	}
-	parts := extractTextPartsFromStream(stream, p.Object, p, false, visited)
+	parts := extractTextPartsFromStream(stream, p.Object, p, false, visited, 0)
 	if parts == nil {
 		return []string{}
 	}
@@ -592,5 +625,8 @@ func (pn *PagesNode) Pages(deep bool) []*Page {
 	}
 	var out []*Page
 	pn.doc.collectPagesFromNode(pn.Object, deep, ancestors, 0, nil, nil, &out)
+	if limit := pn.doc.cfg.MaxPages; limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
 	return out
 }

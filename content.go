@@ -571,15 +571,15 @@ func stripCRAndLF(s string) string {
 }
 
 // extractTextFromStream extracts plain text (with trailing " ") or text array fragments.
-func extractTextFromStream(stream []byte, resourceObj *Object, page *Page, withWhitespace bool, visited map[string]struct{}) string {
-	parts := extractTextPartsFromStream(stream, resourceObj, page, withWhitespace, visited)
+func extractTextFromStream(stream []byte, resourceObj *Object, page *Page, withWhitespace bool, visited map[string]struct{}, depth int) string {
+	parts := extractTextPartsFromStream(stream, resourceObj, page, withWhitespace, visited, depth)
 	if !withWhitespace {
 		return strings.Join(parts, "")
 	}
 	return strings.Join(parts, "") + " "
 }
 
-func extractTextPartsFromStream(stream []byte, resourceObj *Object, page *Page, withWhitespace bool, visited map[string]struct{}) []string {
+func extractTextPartsFromStream(stream []byte, resourceObj *Object, page *Page, withWhitespace bool, visited map[string]struct{}, depth int) []string {
 	commands := parseContentStreamCommands(stream, false)
 	if len(commands) == 0 {
 		return nil
@@ -862,7 +862,11 @@ func extractTextPartsFromStream(stream []byte, resourceObj *Object, page *Page, 
 		case "Do":
 			name := strings.TrimSpace(cmd.Content)
 			xobj := lookupXObject(xobjects, name)
-			if xobj == nil || xobj.kind != ObjectKindForm {
+			limit := DefaultMaxIndirectionDepth
+			if page != nil && page.doc != nil && page.doc.cfg.MaxIndirectionDepth > 0 {
+				limit = min(limit, page.doc.cfg.MaxIndirectionDepth)
+			}
+			if depth >= limit || xobj == nil || xobj.kind != ObjectKindForm {
 				continue
 			}
 			if xobj.id != "" {
@@ -872,12 +876,12 @@ func extractTextPartsFromStream(stream []byte, resourceObj *Object, page *Page, 
 				visited[xobj.id] = struct{}{}
 			}
 			if withWhitespace {
-				xText := extractTextFromStream(xobj.content, xobj, page, true, visited)
+				xText := extractTextFromStream(xobj.content, xobj, page, true, visited, depth+1)
 				if xText != " " && xText != "" {
 					outParts = append(outParts, strings.TrimRight(xText, " "))
 				}
 			} else {
-				xParts := extractTextPartsFromStream(xobj.content, xobj, page, false, visited)
+				xParts := extractTextPartsFromStream(xobj.content, xobj, page, false, visited, depth+1)
 				outParts = append(outParts, xParts...)
 			}
 		}

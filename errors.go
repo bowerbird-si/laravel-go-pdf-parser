@@ -71,6 +71,7 @@ const (
 	LimitObjects           LimitKind = "max_objects"
 	LimitIndirectionDepth  LimitKind = "max_indirection_depth"
 	LimitPageTreeDepth     LimitKind = "max_page_tree_depth"
+	LimitCMapTargetBytes   LimitKind = "cmap_target_bytes"
 	LimitPages             LimitKind = "max_pages"
 	LimitBFRangeSpan       LimitKind = "max_bfrange_span"
 	LimitCMapEntries       LimitKind = "max_cmap_entries"

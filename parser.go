@@ -1,6 +1,7 @@
 package pdfparser
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -30,7 +31,7 @@ func (p *Parser) Config() Config {
 	if p == nil {
 		return DefaultConfig()
 	}
-	return p.cfg
+	return p.cfg.withDefaults()
 }
 
 // ParseBytes parses raw PDF bytes into a [Document].
@@ -61,6 +62,9 @@ func (p *Parser) ParseBytes(data []byte) (doc *Document, err error) {
 		doc.ExtractXMPMetadata(xmlPacket)
 	}
 	doc.Init()
+	if _, err := doc.Pages(); errors.Is(err, ErrLimitExceeded) {
+		return nil, err
+	}
 	return doc, nil
 }
 
@@ -97,7 +101,7 @@ func (p *Parser) ParseReader(r io.Reader) (*Document, error) {
 		data []byte
 		err  error
 	)
-	if cfg.MaxInputBytes > 0 {
+	if cfg.MaxInputBytes > 0 && cfg.MaxInputBytes < 1<<63-1 {
 		limited := io.LimitReader(r, cfg.MaxInputBytes+1)
 		data, err = io.ReadAll(limited)
 		if err != nil {

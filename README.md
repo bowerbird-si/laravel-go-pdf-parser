@@ -1,12 +1,12 @@
 # laravel-go-pdf-parser
 
 <!-- kit:badges -->
-[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-go-pdf-parser/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-go-pdf-parser/actions/workflows/ci.yml) [![status: pre-release](https://img.shields.io/badge/status-pre--release-orange?style=flat)](#status-and-licence) [![docs](https://img.shields.io/badge/docs-guide-blue?style=flat&logo=readthedocs)](https://github.com/bowerbird-si/laravel-go-pdf-parser/blob/main/docs/index.md) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20144%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![Go 1.27](https://img.shields.io/badge/Go-1.27-blue?style=flat&logo=go)](#compatibility) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue?style=flat)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-go-pdf-parser/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-go-pdf-parser/actions/workflows/ci.yml) [![status: alpha](https://img.shields.io/badge/status-alpha-orange?style=flat)](#status-and-licence) [![Go reference](https://img.shields.io/badge/pkg.go.dev-reference-blue?style=flat&logo=go)](https://pkg.go.dev/github.com/bowerbird-si/laravel-go-pdf-parser) [![docs](https://img.shields.io/badge/docs-guide-blue?style=flat&logo=readthedocs)](https://github.com/bowerbird-si/laravel-go-pdf-parser/blob/main/docs/index.md) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20144%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![Go 1.27](https://img.shields.io/badge/Go-1.27-blue?style=flat&logo=go)](#compatibility) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue?style=flat)](LICENSE) [![Discord](https://img.shields.io/badge/community-Discord-5865F2?style=flat&logo=discord)](https://bowerbird.si/community)
 <!-- /kit:badges -->
 
 Independent Go implementation of the behaviour of [`smalot/pdfparser`](https://github.com/smalot/pdfparser): PDF parsing, text extraction, font decoding and metadata reading for Laravel for Go.
 
-The root `pdfparser` package imports only the Go standard library and extracts plain text, positioned text matrices, document structure, fonts, encodings, and `/Info` + XMP metadata under bounded default security limits. The `laravelpdfparser` subpackage integrates with Laravel for Go (`go.laravel.com` v0.3.0) for shared configuration and multipart upload parsing. Behaviour is verified against fixtures recorded by running the PHP package.
+The root `pdfparser` package imports only the Go standard library and extracts plain text, positioned text matrices, document structure, fonts, encodings, and `/Info` + XMP metadata under bounded default security limits. The `laravelpdfparser` subpackage integrates with Laravel for Go (`go.laravel.com` v0.7.0) for shared configuration and multipart upload parsing. Behaviour is verified against fixtures recorded by running the PHP package.
 
 ## Quick start
 
@@ -67,7 +67,7 @@ Follows [smalot/pdfparser](https://github.com/smalot/pdfparser) 2.15.0 (commit `
 
 | Parity level | Abilities | Covered | Diverged | Planned | PHP fixtures | Last verified |
 | --- | --- | --- | --- | --- | --- | --- |
-| full | 71 | 67 | 4 | 0 | 144 | 2026-12-15 |
+| full | 71 | 66 | 5 | 0 | 144 | 2026-12-15 |
 
 Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/laravel-go-pdf-parser/blob/main/parity.toml), with the tests that cover it or the reason it differs.
 <!-- /kit:parity -->
@@ -78,6 +78,8 @@ Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/larav
 - **`ASCIIHexDecode` odd final hex digit (`filter.ascii_hex`):** Follows ISO 32000-1 §7.4.2 by padding an odd final hex digit before `>` with a trailing `0` (`414>` decodes to `0x41 0x40` instead of PHP's `0x41 0x04`).
 - **`ASCII85Decode` `z` shortcut (`filter.ascii85`):** Follows ISO 32000-1 §7.4.3 by expanding a standalone `z` at group position 0 into four zero bytes (`\x00\x00\x00\x00`) instead of returning an error.
 - **Single-pass literal string unescaping (`object.element.strings`):** Unescapes `(...)` literal strings in a single pass per ISO 32000-1 §7.3.4.2 with no sentinel collisions, preserving `\\` followed by a space as `\ ` where PHP drops the backslash.
+
+- **PNG predictors (`xref.stream.png_predictor`)** use reconstructed neighbours for Sub, Average and Paeth. On synthetic cross-reference streams, PHP 2.15.0 returned empty text for Sub and reported a missing catalog for Average and Paeth.
 
 ## Provenance
 
@@ -105,11 +107,11 @@ Use `pdfparser.New(...)` with functional options (`WithDecodeMemoryLimit`, `With
 <!-- kit:compatibility -->
 | Module | Framework | Lowest supported | Latest tested | Go |
 | --- | --- | --- | --- | --- |
-| `github.com/bowerbird-si/laravel-go-pdf-parser` | `go.laravel.com` v0.3.0 | v0.3.0 | v0.3.0 | 1.27 |
+| `github.com/bowerbird-si/laravel-go-pdf-parser` | `go.laravel.com` v0.7.0 | v0.7.0 | v0.7.0 | 1.27 |
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-30 tests · 144 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
+32 tests · 144 PHP fixtures · 5 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
@@ -131,7 +133,7 @@ Follows the behaviour of [smalot/pdfparser](https://github.com/smalot/pdfparser)
 
 ## Status and licence
 
-Maintenance status: active.
+Alpha 0.1.0. Maintenance status: active.
 
 <!-- kit:licence -->
 Licence: [MIT](LICENSE).

@@ -283,5 +283,5 @@ func (o *Object) Text(page *Page) string {
 	if o.id != "" {
 		visited[o.id] = struct{}{}
 	}
-	return extractTextFromStream(o.content, o, page, true, visited)
+	return extractTextFromStream(o.content, o, page, true, visited, 0)
 }

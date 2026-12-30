@@ -1,5 +1,5 @@
 tagline = "Independent Go implementation of the behaviour of smalot/pdfparser: PDF parsing, text, fonts, and metadata."
-lead = "Stdlib-only Go PDF parser following smalot/pdfparser 2.15.0 with classic xref tables, PDF 1.5 xref and object streams, PNG predictors, five stream filters, ToUnicode CMaps, standard and Differences encodings, Info and XMP metadata, DataTm/TextXY layout queries, bounded default security limits, and a Laravel for Go v0.3.0 adapter."
+lead = "Stdlib-only Go PDF parser following smalot/pdfparser 2.15.0 with classic xref tables, PDF 1.5 xref and object streams, PNG predictors, five stream filters, ToUnicode CMaps, standard and Differences encodings, Info and XMP metadata, DataTm/TextXY layout queries, bounded default security limits, and a Laravel for Go v0.7.0 adapter."
 install = "go get github.com/bowerbird-si/laravel-go-pdf-parser"
 
 [[feature]]
@@ -23,7 +23,7 @@ title = "Bounded security defaults"
 text = "Enforce streaming per-stream (64 MiB) and per-document (256 MiB) decode caps, heap-stacked nesting bounds, cycle/DAG guards, CMap span caps, and XXE-safe XMP parsing."
 
 [[feature]]
-title = "Laravel for Go v0.3.0 adapter"
+title = "Laravel for Go v0.7.0 adapter"
 text = "The laravelpdfparser subpackage registers shared parser limits in Laravel applications and parses multipart uploads safely with symlink and regular-file checks."
 
 [[example]]

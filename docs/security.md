@@ -38,3 +38,11 @@ See [`design/threat-model.md`](../design/threat-model.md) for the full threat an
 - **Sandbox file paths:** Never pass unsanitized user-controlled paths to `ParseFile`. Prefer `ParseBytes`, `ParseReader`, or `laravelpdfparser.ParseUpload` for user uploads.
 - **Tighten limits for web endpoints:** Lower `MaxInputBytes`, `DecodeMemoryLimit`, and `MaxTotalDecodedBytes` to match your application's upload budget, and set `RetainImageContent = false` if you only need text and metadata.
 - **Sanitize extracted output:** Extracted text and metadata come from untrusted PDF content. Escape or encode them appropriately before rendering into HTML, SQL, logs, or CSV exports.
+
+## Setting a worker budget
+
+Stream byte limits return an error even when ordinary decoding errors are tolerated. The parser checks the page count when it opens the document. Each use of a content stream counts toward a separate page-content budget equal to the document decode cap. Empty entries cost one byte. This also applies when an indirect object holds an array of streams. The default allows 100,000 pages and 256 MiB of page content.
+
+Each ToUnicode mapping counts toward the CMap entry limit, including replacements. A destination can contain up to 256 UTF-8 bytes. Form extraction follows the configured indirect reference depth up to 64 nested forms.
+
+For uploads, run parsing and extraction in a worker process with a memory limit and a deadline. Terminate the worker if its deadline expires. The parser limits work by counting bytes, objects and references. It does not enforce a wall-clock deadline or interrupt a blocked file read.

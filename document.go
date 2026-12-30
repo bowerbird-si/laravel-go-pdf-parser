@@ -129,6 +129,7 @@ func (d *Document) Init() {
 		d.dictionary[typ] = idx
 	}
 
+	mapsByID := make(map[string]*cmapTable)
 	// Initialize encodings first, then fonts (so fonts referencing encoding objects see them ready).
 	for _, id := range d.objectIDs {
 		obj := d.objects[id]
@@ -139,7 +140,7 @@ func (d *Document) Init() {
 	for _, id := range d.objectIDs {
 		obj := d.objects[id]
 		if obj != nil && obj.font != nil {
-			obj.font.Init()
+			obj.font.initWithMaps(mapsByID)
 		}
 	}
 
@@ -298,7 +299,7 @@ func (d *Document) Pages() ([]*Page, error) {
 					visited[pagesObj.id] = struct{}{}
 				}
 				d.collectPagesFromNode(pagesObj, true, visited, 0, nil, nil, &out)
-				return out, nil
+				return d.checkedPages(out)
 			}
 			break
 		}
@@ -319,7 +320,7 @@ func (d *Document) Pages() ([]*Page, error) {
 			visited[id] = struct{}{}
 			d.collectPagesFromNode(obj, true, visited, 0, nil, nil, &out)
 		}
-		return out, nil
+		return d.checkedPages(out)
 	}
 
 	// 3. Fallback: all /Type /Page objects in object-map order
@@ -331,11 +332,29 @@ func (d *Document) Pages() ([]*Page, error) {
 				continue
 			}
 			out = append(out, obj.page)
+			if d.cfg.MaxPages > 0 && len(out) > d.cfg.MaxPages {
+				break
+			}
 		}
-		return out, nil
+		return d.checkedPages(out)
 	}
 
 	return nil, ErrMissingCatalog
+}
+
+func (d *Document) checkedPages(pages []*Page) ([]*Page, error) {
+	if d.cfg.MaxPages > 0 && len(pages) > d.cfg.MaxPages {
+		return nil, &LimitError{Kind: LimitPages, Limit: int64(d.cfg.MaxPages), Actual: int64(len(pages))}
+	}
+	if d.cfg.MaxTotalDecodedBytes > 0 {
+		budget := &byteBudget{limit: d.cfg.MaxTotalDecodedBytes}
+		for _, page := range pages {
+			if err := page.chargeContents(budget); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return pages, nil
 }
 
 func (d *Document) collectPagesFromNode(node *Object, deep bool, ancestors map[string]struct{}, depth int, inheritedFonts map[string]*Font, inheritedOrder []*Font, out *[]*Page) {
@@ -374,7 +393,7 @@ func (d *Document) collectPagesFromNode(node *Object, deep bool, ancestors map[s
 	}
 
 	for _, kid := range kids {
-		if len(*out) >= maxPages {
+		if len(*out) > maxPages {
 			return
 		}
 		id, ok := kid.RefID()
@@ -392,14 +411,15 @@ func (d *Document) collectPagesFromNode(node *Object, deep bool, ancestors map[s
 		switch child.Type() {
 		case "Page":
 			if child.page != nil {
+				page := *child.page
 				if len(curFonts) > 0 {
 					ownFonts, _ := collectFontsFromHeader(child.header, d)
 					if len(ownFonts) == 0 {
-						child.page.inheritedFonts = curFonts
-						child.page.inheritedFontOrder = curOrder
+						page.inheritedFonts = curFonts
+						page.inheritedFontOrder = curOrder
 					}
 				}
-				*out = append(*out, child.page)
+				*out = append(*out, &page)
 			}
 		case "Pages":
 			if deep {

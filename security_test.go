@@ -429,3 +429,55 @@ func TestSecurityConcurrentParsingRaceFree(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestPageCollectionOptions(t *testing.T) {
+	pdf := buildMinimalTestPDF(map[int]string{
+		1: "<< /Type /Catalog /Pages 2 0 R >>",
+		2: "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+		3: "<< /Type /Page /Parent 2 0 R /Contents [5 0 R 5 0 R] >>",
+		4: "<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>",
+		5: makeStreamObj("", []byte("BT (A) Tj ET")),
+	}, map[string]string{"Root": "1 0 R"})
+	for _, tc := range []struct {
+		option pdfparser.Option
+		kind   pdfparser.LimitKind
+	}{
+		{pdfparser.WithMaxPages(1), pdfparser.LimitPages},
+		{pdfparser.WithMaxTotalDecodedBytes(24), pdfparser.LimitTotalDecodedBytes},
+	} {
+		_, err := pdfparser.ParseBytes(pdf, tc.option)
+		var le *pdfparser.LimitError
+		if !errors.As(err, &le) || le.Kind != tc.kind {
+			t.Fatalf("wanted %v, got %v", tc.kind, err)
+		}
+	}
+	doc, err := pdfparser.ParseReader(bytes.NewReader(pdf), pdfparser.WithMaxInputBytes(1<<63-1), pdfparser.WithMaxPages(2), pdfparser.WithMaxTotalDecodedBytes(36))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pages, err := doc.Pages(); err != nil || len(pages) != 2 {
+		t.Fatalf("pages: %d, %v", len(pages), err)
+	}
+}
+
+func TestConfiguredLimits(t *testing.T) {
+	p, err := pdfparser.New(pdfparser.WithConfig(pdfparser.Config{MaxPages: 3}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := p.Config()
+	d := pdfparser.DefaultConfig()
+	if c.MaxPages != 3 || c.MaxInputBytes != d.MaxInputBytes || c.DecodeMemoryLimit != d.DecodeMemoryLimit ||
+		c.MaxTotalDecodedBytes != d.MaxTotalDecodedBytes || c.MaxNestingDepth != d.MaxNestingDepth ||
+		c.MaxXRefEntries != d.MaxXRefEntries || c.MaxObjects != d.MaxObjects || c.MaxXRefSections != d.MaxXRefSections ||
+		c.MaxIndirectionDepth != d.MaxIndirectionDepth || c.MaxPageTreeDepth != d.MaxPageTreeDepth ||
+		c.MaxBFRangeSpan != d.MaxBFRangeSpan || c.MaxCMapEntries != d.MaxCMapEntries ||
+		c.MaxXMPBytes != d.MaxXMPBytes || c.MaxXMPDepth != d.MaxXMPDepth || c.MaxXMPNodes != d.MaxXMPNodes {
+		t.Fatal(c)
+	}
+	d.MaxInputBytes = 0
+	p, err = pdfparser.New(pdfparser.WithConfig(d))
+	if err != nil || p.Config().MaxInputBytes != 0 {
+		t.Fatalf("explicit input limit: %v", err)
+	}
+}

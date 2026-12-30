@@ -5,7 +5,7 @@ Install `laravel-go-pdf-parser` in Go 1.27 or newer and extract plain text and m
 ## Prerequisites
 
 - Go 1.27 or newer
-- Optional: Laravel for Go (`go.laravel.com` v0.3.0) if you use the `laravelpdfparser` adapter subpackage
+- Optional: Laravel for Go (`go.laravel.com` v0.7.0) if you use the `laravelpdfparser` adapter subpackage
 
 ## Install
 

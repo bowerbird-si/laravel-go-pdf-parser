@@ -72,6 +72,9 @@ const (
 // Start from [DefaultConfig] or configure a [Parser] with functional [Option] values.
 // PHP equivalent: Smalot\PdfParser\Config and Parser::__construct($cfg, $config).
 type Config struct {
+	// DefaultConfig distinguishes an explicit zero byte cap from an omitted limit.
+	initialized bool
+
 	// FontSpaceLimit is the TJ kerning threshold for inserting a word space (default -50).
 	// PHP equivalent: Config::getFontSpaceLimit() / setFontSpaceLimit().
 	FontSpaceLimit int
@@ -145,6 +148,7 @@ type Config struct {
 // PHP equivalent: new Smalot\PdfParser\Config() (with bounded default DecodeMemoryLimit).
 func DefaultConfig() Config {
 	return Config{
+		initialized:                 true,
 		FontSpaceLimit:              DefaultFontSpaceLimit,
 		HorizontalOffset:            DefaultHorizontalOffset,
 		PDFWhitespaces:              DefaultPDFWhitespaces,
@@ -247,11 +251,74 @@ func applyOptions(base Config, opts []Option) (Config, error) {
 	return cfg, nil
 }
 
-// WithConfig replaces the parser configuration with cfg.
+// A struct literal can omit numeric limits. Apply defaults before options so
+// explicit byte limit options can still disable an individual cap.
+func (c Config) withDefaults() Config {
+	if c.initialized {
+		return c
+	}
+	if c.PDFWhitespaces == "" {
+		c.PDFWhitespaces = DefaultPDFWhitespaces
+	}
+	if c.PDFWhitespacesRegex == "" {
+		c.PDFWhitespacesRegex = DefaultPDFWhitespacesRegex
+	}
+	if c.MaxInputBytes == 0 {
+		c.MaxInputBytes = DefaultMaxInputBytes
+	}
+	if c.MaxTotalDecodedBytes == 0 {
+		c.MaxTotalDecodedBytes = DefaultMaxTotalDecodedBytes
+	}
+	if c.DecodeMemoryLimit == 0 {
+		c.DecodeMemoryLimit = DefaultDecodeMemoryLimit
+	}
+	if c.MaxNestingDepth == 0 {
+		c.MaxNestingDepth = DefaultMaxNestingDepth
+	}
+	if c.MaxXRefEntries == 0 {
+		c.MaxXRefEntries = DefaultMaxXRefEntries
+	}
+	if c.MaxObjects == 0 {
+		c.MaxObjects = DefaultMaxObjects
+	}
+	if c.MaxXRefSections == 0 {
+		c.MaxXRefSections = DefaultMaxXRefSections
+	}
+	if c.MaxIndirectionDepth == 0 {
+		c.MaxIndirectionDepth = DefaultMaxIndirectionDepth
+	}
+	if c.MaxPageTreeDepth == 0 {
+		c.MaxPageTreeDepth = DefaultMaxPageTreeDepth
+	}
+	if c.MaxPages == 0 {
+		c.MaxPages = DefaultMaxPages
+	}
+	if c.MaxBFRangeSpan == 0 {
+		c.MaxBFRangeSpan = DefaultMaxBFRangeSpan
+	}
+	if c.MaxCMapEntries == 0 {
+		c.MaxCMapEntries = DefaultMaxCMapEntries
+	}
+	if c.MaxXMPBytes == 0 {
+		c.MaxXMPBytes = DefaultMaxXMPBytes
+	}
+	if c.MaxXMPDepth == 0 {
+		c.MaxXMPDepth = DefaultMaxXMPDepth
+	}
+	if c.MaxXMPNodes == 0 {
+		c.MaxXMPNodes = DefaultMaxXMPNodes
+	}
+	c.initialized = true
+	return c
+}
+
+// WithConfig replaces the parser configuration with cfg. A struct literal
+// inherits omitted limits. To disable a byte cap, start with DefaultConfig
+// or pass the corresponding option after WithConfig.
 // PHP equivalent: Parser::__construct($cfg, $config).
 func WithConfig(cfg Config) Option {
 	return optionFunc(func(c *Config) error {
-		*c = cfg
+		*c = cfg.withDefaults()
 		return nil
 	})
 }
@@ -433,4 +500,10 @@ func WithMaxXMPNodes(limit int) Option {
 		c.MaxXMPNodes = limit
 		return nil
 	})
+}
+
+// WithMaxPages sets the maximum number of pages, for example WithMaxPages(50).
+// PHP equivalent: no document-wide page count limit.
+func WithMaxPages(limit int) Option {
+	return optionFunc(func(c *Config) error { c.MaxPages = limit; return nil })
 }

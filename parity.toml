@@ -183,7 +183,8 @@ tests = ["conformance_test.go::TestConformanceSuite/xref_objects/xref-stream-pla
 [[ability]]
 id = "xref.stream.png_predictor"
 upstream = "Cross-reference stream PNG predictors (/DecodeParms /Predictor 10-14, /Columns)"
-status = "covered"
+status = "diverged"
+reason = "Reconstructs PNG Sub, Average and Paeth rows per ISO 32000-1 §7.4.4.4 and RFC 2083 §6. PHP 2.15.0 missed text or the catalog in synthetic XRef streams using these filters."
 core = true
 tests = [
   "conformance_test.go::TestConformanceSuite/xref_objects/xref-stream-png-up-text",

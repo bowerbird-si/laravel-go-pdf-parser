@@ -131,6 +131,19 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 			uncompressed = append(uncompressed, e)
 		}
 	}
+	if cfg.MaxObjects > 0 && len(uncompressed) > cfg.MaxObjects {
+		return nil, &LimitError{Kind: LimitObjects, Limit: int64(cfg.MaxObjects), Actual: int64(len(uncompressed))}
+	}
+	sort.Slice(uncompressed, func(i, j int) bool { return uncompressed[i].offset < uncompressed[j].offset })
+	ends := make(map[int]int, len(uncompressed))
+	end := len(data)
+	for i := len(uncompressed) - 1; i >= 0; i-- {
+		off := uncompressed[i].offset
+		if off < end {
+			ends[off] = end
+			end = off
+		}
+	}
 	sort.Slice(uncompressed, func(i, j int) bool {
 		if uncompressed[i].objNum != uncompressed[j].objNum {
 			return uncompressed[i].objNum < uncompressed[j].objNum
@@ -163,7 +176,12 @@ func parseRawPDF(raw []byte, cfg Config) (*parsedPDFData, error) {
 
 	for _, e := range uncompressed {
 		id := fmt.Sprintf("%d_%d", e.objNum, e.genNum)
-		hdr, content, hasContent, err := parseIndirectObjectAt(data, e.offset, cfg, budget, offsetByID, 0)
+		end, ok := ends[e.offset]
+		if !ok {
+			continue
+		}
+		delete(ends, e.offset)
+		hdr, content, hasContent, err := parseIndirectObjectAt(data, e.offset, end, cfg, budget, offsetByID, 0)
 		if err != nil {
 			if errors.Is(err, ErrLimitExceeded) || errors.Is(err, ErrFilterDecode) || errors.Is(err, ErrUnsupportedFilter) {
 				return nil, err
@@ -412,7 +430,7 @@ func parseClassicXRefSection(data []byte, pos int, cfg Config, entries map[strin
 }
 
 func parseXRefStreamSection(data []byte, pos int, cfg Config, budget *byteBudget, entries map[string]xrefEntry, totalEntries *int) (*Header, []int, error) {
-	hdr, decoded, _, err := parseIndirectObjectAt(data, pos, cfg, budget, nil, 0)
+	hdr, decoded, _, err := parseIndirectObjectAt(data, pos, len(data), cfg, budget, nil, 0)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -531,8 +549,9 @@ func extractTrailerFields(src *Header) *Header {
 	return dst
 }
 
-func parseIndirectObjectAt(data []byte, offset int, cfg Config, budget *byteBudget, offsetByID map[string]int, depth int) (*Header, []byte, bool, error) {
+func parseIndirectObjectAt(all []byte, offset, end int, cfg Config, budget *byteBudget, offsetByID map[string]int, depth int) (*Header, []byte, bool, error) {
 	ws := cfg.PDFWhitespaces
+	data := all[:end]
 	_, _, afterObj, ok := parseObjHeader(data, offset, ws)
 	if !ok {
 		return nil, nil, false, fmt.Errorf("%w: invalid object header at %d", ErrInvalidXRef, offset)
@@ -583,10 +602,10 @@ func parseIndirectObjectAt(data []byte, offset int, cfg Config, budget *byteBudg
 	}
 
 	// Resolve /Length (direct or indirect with cycle guard).
-	streamLen := resolveIndirectInt(data, hdr.GetRaw("Length"), cfg, offsetByID, map[string]struct{}{}, depth)
+	streamLen := resolveIndirectInt(all, hdr.GetRaw("Length"), cfg, offsetByID, map[string]struct{}{}, depth)
 
 	var rawStream []byte
-	if streamLen >= 0 && p+streamLen <= len(data) {
+	if streamLen >= 0 && streamLen <= len(data)-p {
 		// Verify endstream follows (allowing optional EOL whitespace).
 		after := p + streamLen
 		check := after
@@ -621,7 +640,7 @@ func parseIndirectObjectAt(data []byte, offset int, cfg Config, budget *byteBudg
 		}
 	}
 
-	decoded, err := decodeStreamFilters(data, hdr, rawStream, cfg, budget, offsetByID, depth)
+	decoded, err := decodeStreamFilters(all, hdr, rawStream, cfg, budget, offsetByID, depth)
 	if err != nil {
 		return hdr, nil, false, err
 	}
@@ -712,6 +731,9 @@ func resolveIndirectElement(data []byte, el *Element, cfg Config, offsetByID map
 
 func decodeStreamFilters(data []byte, hdr *Header, raw []byte, cfg Config, budget *byteBudget, offsetByID map[string]int, depth int) ([]byte, error) {
 	if !hdr.Has("Filter") {
+		if err := budget.reserve(int64(len(raw))); err != nil {
+			return nil, err
+		}
 		out := make([]byte, len(raw))
 		copy(out, raw)
 		return out, nil
@@ -777,17 +799,6 @@ func decodeStreamFilters(data []byte, hdr *Header, raw []byte, cfg Config, budge
 				return nil, err
 			}
 			if errors.Is(err, ErrLimitExceeded) {
-				// Per SPEC §3.1.8 & §4.1: always abort on cumulative doc budget,
-				// and respect IgnoreFilterDecodingErrors only by discarding/stopping without exceeding budget.
-				var le *LimitError
-				if errors.As(err, &le) && le.Kind == LimitTotalDecodedBytes {
-					return nil, err
-				}
-				if cfg.IgnoreFilterDecodingErrors {
-					out := make([]byte, len(cur))
-					copy(out, cur)
-					return out, nil
-				}
 				return nil, err
 			}
 			if cfg.IgnoreFilterDecodingErrors {

@@ -30,7 +30,9 @@ func newFontFromObject(obj *Object) *Font {
 
 // Init loads the font's ToUnicode CMap and /Encoding dictionary.
 // PHP equivalent: Font::init().
-func (f *Font) Init() {
+func (f *Font) Init() { f.initWithMaps(make(map[string]*cmapTable)) }
+
+func (f *Font) initWithMaps(mapsByID map[string]*cmapTable) {
 	if f == nil || f.initialized {
 		return
 	}
@@ -48,7 +50,12 @@ func (f *Font) Init() {
 				maxSpan = f.doc.cfg.MaxBFRangeSpan
 				maxEntries = f.doc.cfg.MaxCMapEntries
 			}
-			if tbl, err := parseToUnicodeCMap(tuObj.content, maxSpan, maxEntries); err == nil {
+			tbl, seen := mapsByID[tuObj.id]
+			if !seen {
+				tbl, _ = parseToUnicodeCMap(tuObj.content, maxSpan, maxEntries)
+				mapsByID[tuObj.id] = tbl
+			}
+			if tbl != nil {
 				f.table = tbl.entries
 				f.fromBytes = tbl.fromBytes
 				f.hasToUnicode = true

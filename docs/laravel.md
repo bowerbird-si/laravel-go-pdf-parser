@@ -1,6 +1,6 @@
 # Laravel integration
 
-Register `laravelpdfparser` on a Laravel for Go v0.3.0 application to share PDF security limits across routes and parse multipart PDF uploads safely.
+Register `laravelpdfparser` on a Laravel for Go v0.7.0 application to share PDF security limits across routes and parse multipart PDF uploads safely.
 
 ## Register the package
 

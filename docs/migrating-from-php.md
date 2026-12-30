@@ -73,7 +73,7 @@ details := doc.Details()
 
 ## Deliberate differences from PHP
 
-These four abilities are marked `diverged` in [`parity.toml`](../parity.toml):
+These five abilities are marked `diverged` in [`parity.toml`](../parity.toml):
 
 1. **Bounded default `DecodeMemoryLimit` (`config.decode_memory_limit`):**
    PHP defaults `decodeMemoryLimit` to `0` (unlimited). Go defaults `DecodeMemoryLimit` to **64 MiB** per stream plus `MaxTotalDecodedBytes` of **256 MiB** per document to stop decompression bombs. Pass `pdfparser.WithDecodeMemoryLimit(0)` and `pdfparser.WithMaxTotalDecodedBytes(0)` if you explicitly need unlimited decoding for trusted local files.
@@ -83,6 +83,8 @@ These four abilities are marked `diverged` in [`parity.toml`](../parity.toml):
    Per ISO 32000-1 §7.4.3, a standalone `z` at group position 0 decodes to four zero bytes (`\x00\x00\x00\x00`). PHP raises an invalid-code error on `z`.
 4. **Single-pass literal string unescaping (`object.element.strings`):**
    Literal strings `(...)` are unescaped in a single pass per ISO 32000-1 §7.3.4.2 with no sentinel collisions, so `\\` followed by a space produces `\ `. PHP's sequential replacement drops the backslash before a space.
+5. **PNG predictors in cross-reference streams (`xref.stream.png_predictor`)**
+   The decoder uses reconstructed neighbouring bytes for Sub, Average and Paeth as specified in RFC 2083 section 6.
 
 ## Migration traps
 

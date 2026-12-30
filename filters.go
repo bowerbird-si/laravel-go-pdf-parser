@@ -22,7 +22,7 @@ func (b *byteBudget) reserve(n int64) error {
 	if n < 0 || b.used > b.limit-n {
 		actual := b.used + n
 		if n < 0 || actual < b.used {
-			actual = b.limit + 1
+			actual = 1<<63 - 1
 		}
 		return &LimitError{
 			Kind:   LimitTotalDecodedBytes,
@@ -144,12 +144,6 @@ func decodeFlate(data []byte, streamLimit int64, budget *byteBudget) ([]byte, er
 		return nil, &FilterError{Filter: "FlateDecode", Reason: "empty input", Err: ErrFilterDecode}
 	}
 
-	// Snapshot cumulative budget before attempting so fallback does not double-charge.
-	var budgetStart int64
-	if budget != nil {
-		budgetStart = budget.used
-	}
-
 	// 1. Standard RFC 1950 zlib stream.
 	zr, zerr := zlib.NewReader(bytes.NewReader(data))
 	if zerr == nil {
@@ -160,9 +154,6 @@ func decodeFlate(data []byte, streamLimit int64, budget *byteBudget) ([]byte, er
 		}
 		if errors.Is(rerr, ErrLimitExceeded) {
 			return nil, &FilterError{Filter: "FlateDecode", Err: rerr}
-		}
-		if budget != nil {
-			budget.used = budgetStart
 		}
 	}
 
@@ -175,9 +166,6 @@ func decodeFlate(data []byte, streamLimit int64, budget *byteBudget) ([]byte, er
 	}
 	if errors.Is(ferr, ErrLimitExceeded) {
 		return nil, &FilterError{Filter: "FlateDecode", Err: ferr}
-	}
-	if budget != nil {
-		budget.used = budgetStart
 	}
 
 	// 3. Fallback: zlib header with corrupted/CRC32 trailer (skip 2-byte RFC 1950 header,
@@ -195,9 +183,6 @@ func decodeFlate(data []byte, streamLimit int64, budget *byteBudget) ([]byte, er
 		}
 		if errors.Is(ferr2, ErrLimitExceeded) {
 			return nil, &FilterError{Filter: "FlateDecode", Err: ferr2}
-		}
-		if budget != nil {
-			budget.used = budgetStart
 		}
 	}
 
@@ -632,6 +617,9 @@ func decodePredictor(data []byte, predictor, columns, colors, bpc int, streamLim
 	}
 
 	// Guard against integer overflow when computing row dimensions.
+	if int64(colors) > (1<<31)/int64(bpc) || int64(columns) > (1<<31)/(int64(colors)*int64(bpc)) {
+		return nil, &FilterError{Filter: "Predictor", Reason: "invalid predictor geometry", Err: ErrFilterDecode}
+	}
 	bitsPerPixel := int64(colors) * int64(bpc)
 	bpp64 := (bitsPerPixel + 7) / 8
 	rowBits := int64(columns) * bitsPerPixel

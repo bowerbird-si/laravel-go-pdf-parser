@@ -9,6 +9,7 @@ import (
 )
 
 type cmapTable struct {
+	mappings  int
 	fromBytes int
 	toBytes   int
 	entries   map[uint32]string
@@ -68,11 +69,11 @@ func parseToUnicodeCMap(data []byte, maxBFRangeSpan, maxCMapEntries int) (*cmapT
 		}
 		hexTokens := extractHexTokens(s[secStart:endIdx])
 		for i := 0; i+1 < len(hexTokens); i += 2 {
-			if len(tbl.entries) >= maxCMapEntries {
+			if tbl.mappings >= maxCMapEntries {
 				return nil, &LimitError{
 					Kind:   LimitCMapEntries,
 					Limit:  int64(maxCMapEntries),
-					Actual: int64(len(tbl.entries) + 1),
+					Actual: int64(tbl.mappings + 1),
 				}
 			}
 			srcHex := hexTokens[i]
@@ -84,7 +85,11 @@ func parseToUnicodeCMap(data []byte, maxBFRangeSpan, maxCMapEntries int) (*cmapT
 			if !ok {
 				continue
 			}
+			tbl.mappings++
 			tbl.entries[code] = decodeCMapDestHex(dstHex)
+			if len(tbl.entries[code]) > 256 {
+				return nil, &LimitError{Kind: LimitCMapTargetBytes, Limit: 256, Actual: int64(len(tbl.entries[code]))}
+			}
 		}
 		pos = endIdx + len("endbfchar")
 	}
@@ -281,11 +286,11 @@ func parseBFRangeSection(section string, tbl *cmapTable, maxSpan, maxEntries int
 		}
 
 		span := uint64(toCode) - uint64(fromCode)
-		if span > uint64(maxSpan) {
+		if span >= uint64(maxSpan) {
 			return &LimitError{
 				Kind:   LimitBFRangeSpan,
 				Limit:  int64(maxSpan),
-				Actual: int64(min(span, uint64(1<<62))),
+				Actual: int64(span + 1),
 			}
 		}
 
@@ -313,14 +318,18 @@ func parseBFRangeSection(section string, tbl *cmapTable, maxSpan, maxEntries int
 					continue
 				}
 				if curCode <= toCode {
-					if len(tbl.entries) >= maxEntries {
+					if tbl.mappings >= maxEntries {
 						return &LimitError{
 							Kind:   LimitCMapEntries,
 							Limit:  int64(maxEntries),
-							Actual: int64(len(tbl.entries) + 1),
+							Actual: int64(tbl.mappings + 1),
 						}
 					}
+					tbl.mappings++
 					tbl.entries[curCode] = decodeCMapDestHex(dstHex)
+					if len(tbl.entries[curCode]) > 256 {
+						return &LimitError{Kind: LimitCMapTargetBytes, Limit: 256, Actual: int64(len(tbl.entries[curCode]))}
+					}
 					if curCode == ^uint32(0) {
 						break
 					}
@@ -357,19 +366,23 @@ func parseBFRangeSection(section string, tbl *cmapTable, maxSpan, maxEntries int
 			}
 
 			for offset := uint64(0); offset <= span; offset++ {
-				if len(tbl.entries) >= maxEntries {
+				if tbl.mappings >= maxEntries {
 					return &LimitError{
 						Kind:   LimitCMapEntries,
 						Limit:  int64(maxEntries),
-						Actual: int64(len(tbl.entries) + 1),
+						Actual: int64(tbl.mappings + 1),
 					}
 				}
+				tbl.mappings++
 				code := fromCode + uint32(offset)
 				u := lastUnit + uint32(offset)
 				if prefixStr != "" {
 					tbl.entries[code] = prefixStr + string(rune(u))
 				} else {
 					tbl.entries[code] = Uchr(float64(u))
+				}
+				if len(tbl.entries[code]) > 256 {
+					return &LimitError{Kind: LimitCMapTargetBytes, Limit: 256, Actual: int64(len(tbl.entries[code]))}
 				}
 			}
 		}
